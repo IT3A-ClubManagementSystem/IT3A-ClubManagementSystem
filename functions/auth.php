@@ -64,7 +64,7 @@ function loginUser($pdo,$login,$password){
 
 function requireLogin(){
     if(!isset($_SESSION['user_id'])){
-        header('Location: '. BASE_URL . '/app/auth/signin.php');
+        header('Location: '. BASE_URL . '/index.php');
         exit;
     }
 }

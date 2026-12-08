@@ -17,6 +17,32 @@ if(!array_key_exists($section, $sections)){
     $section = 'dashboard';
 }
 
+$error = '';
+$msg = '';
+
+// ---------- Change Password section: request ----------
+if($section === 'password'){
+    if(($_GET['msg'] ?? '') === 'changed'){
+        $msg = 'Your password was changed.';
+    }
+
+    if($_SERVER['REQUEST_METHOD'] === 'POST'){
+        $error = changeOwnPassword(
+            $pdo,
+            $_POST['current_password'] ?? '',
+            $_POST['new_password'] ?? '',
+            $_POST['confirm_password'] ?? ''
+        );
+
+        if($error === ''){
+            logActivity($pdo, $_SESSION['user_id'], 'password_change', 'User changed own password', 'success');
+            redirect('app/member/index.php?section=password&msg=changed');
+        }
+
+        logActivity($pdo, $_SESSION['user_id'], 'password_change', 'Password change failed', 'failed');
+    }
+}
+
 // ---------- Section data ----------
 if($section === 'dashboard'){
     $upcoming = $pdo->query("
@@ -76,6 +102,30 @@ if($section === 'dashboard'){
                 <?php endforeach; ?>
             </table>
         <?php endif; ?>
+
+    <?php elseif ($section === 'password'): ?>
+
+        <h2>Change Password</h2>
+
+        <?php if ($msg): ?>
+            <p><?= htmlspecialchars($msg) ?></p>
+        <?php endif; ?>
+        <?php if ($error): ?>
+            <p><strong><?= htmlspecialchars($error) ?></strong></p>
+        <?php endif; ?>
+
+        <form method="POST" action="index.php?section=password">
+            <label>Current Password</label>
+            <input type="password" name="current_password" required>
+            <br>
+            <label>New Password (at least 8 characters)</label>
+            <input type="password" name="new_password" minlength="8" maxlength="72" required>
+            <br>
+            <label>Confirm New Password</label>
+            <input type="password" name="confirm_password" minlength="8" maxlength="72" required>
+            <br>
+            <button type="submit">Change Password</button>
+        </form>
 
     <?php else: ?>
 

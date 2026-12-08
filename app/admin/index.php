@@ -6,7 +6,6 @@ requireRole('admin');
 $sections = [
     'dashboard'  => 'Dashboard',
     'members'    => 'Members',
-    'users'      => 'User Accounts',
     'activities' => 'Activities',
     'attendance' => 'Attendance',
     'logs'       => 'Activity Logs',
@@ -21,15 +20,39 @@ if(!array_key_exists($section, $sections)){
 }
 
 $error = '';
+$msg = '';
+
+// ---------- Change Password section: request ----------
+if($section === 'password'){
+    if(($_GET['msg'] ?? '') === 'changed'){
+        $msg = 'Your password was changed.';
+    }
+
+    if($_SERVER['REQUEST_METHOD'] === 'POST'){
+        $error = changeOwnPassword(
+            $pdo,
+            $_POST['current_password'] ?? '',
+            $_POST['new_password'] ?? '',
+            $_POST['confirm_password'] ?? ''
+        );
+
+        if($error === ''){
+            logActivity($pdo, $_SESSION['user_id'], 'password_change', 'User changed own password', 'success');
+            redirect('app/admin/index.php?section=password&msg=changed');
+        }
+
+        logActivity($pdo, $_SESSION['user_id'], 'password_change', 'Password change failed', 'failed');
+    }
+}
 
 // ---------- Members section: requests ----------
 if($section === 'members'){
 
     // Messages shown after a successful action (?msg=...)
     $messages = [
-        'added'       => 'Member added.',
+        'added'       => 'Member added and login account created.',
         'updated'     => 'Member updated.',
-        'deleted'     => 'Member deleted.',
+        'deleted'     => 'Member and login account deleted.',
         'deactivated' => 'Member deactivated.',
         'activated'   => 'Member activated.'
     ];
@@ -48,6 +71,8 @@ if($section === 'members'){
         'role'       => 'member',
         'status'     => 'active'
     ];
+    $account = ['email' => '', 'username' => '', 'password' => ''];
+    $account_info = false;   // existing login account of the member being edited
 
     if($_SERVER['REQUEST_METHOD'] === 'POST'){
         $form_action = $_POST['form_action'] ?? '';
@@ -67,6 +92,11 @@ if($section === 'members'){
                 'role'       => $_POST['role'] ?? '',
                 'status'     => $_POST['status'] ?? ''
             ];
+            $account = [
+                'email'    => trim($_POST['email'] ?? ''),
+                'username' => trim($_POST['username'] ?? ''),
+                'password' => $_POST['password'] ?? ''
+            ];
 
             $error = validateMemberData($form);
 
@@ -74,22 +104,75 @@ if($section === 'members'){
                 $error = 'That student ID is already used by another member.';
             }
 
-            if($error === ''){
-                if($form_action === 'add'){
-                    $new_id = addMember($pdo, $form);
+            if($form_action === 'add'){
+                // The login account is required when adding a member
+                if($error === ''){
+                    $error = validateAccountData($account);
+                }
+                if($error === '' && userEmailExists($pdo, $account['email'])){
+                    $error = 'That email is already used by another account.';
+                }
+                if($error === '' && userUsernameExists($pdo, $account['username'])){
+                    $error = 'That username is already taken.';
+                }
+
+                if($error === ''){
+                    $new_id = addMember($pdo, $form, $account);
 
                     if($new_id){
-                        logActivity($pdo, $_SESSION['user_id'], 'member_add', 'Added member ID ' . $new_id, 'success');
+                        logActivity($pdo, $_SESSION['user_id'], 'member_add', 'Added member ID ' . $new_id . ' with a login account', 'success');
                         redirect('app/admin/index.php?section=members&msg=added');
                     }
                     $error = 'Could not add the member.';
+                }
 
-                } else {
+            } else {
+                // Edit: the account is optional here
+                $account_info = getUserByMemberId($pdo, $edit_id);
+                $create_account = false;
+
+                if($error === ''){
+                    if($account_info){
+                        // Optional: set a new temporary password
+                        if($account['password'] !== ''){
+                            $error = validatePassword($account['password']);
+                        }
+                    } elseif($account['email'] !== '' || $account['username'] !== '' || $account['password'] !== ''){
+                        // The member has no login yet: create one if the fields were filled in
+                        $create_account = true;
+                        $error = validateAccountData($account);
+
+                        if($error === '' && userEmailExists($pdo, $account['email'])){
+                            $error = 'That email is already used by another account.';
+                        }
+                        if($error === '' && userUsernameExists($pdo, $account['username'])){
+                            $error = 'That username is already taken.';
+                        }
+                    }
+                }
+
+                if($error === ''){
                     $result = updateMember($pdo, $edit_id, $form);
 
                     if($result === true){
-                        logActivity($pdo, $_SESSION['user_id'], 'member_update', 'Updated member ID ' . $edit_id, 'success');
-                        redirect('app/admin/index.php?section=members&msg=updated');
+                        if($account_info && $account['password'] !== ''){
+                            if(resetUserPassword($pdo, $account_info['user_id'], $account['password'])){
+                                logActivity($pdo, $_SESSION['user_id'], 'password_reset', 'Reset password for member ID ' . $edit_id, 'success');
+                            } else {
+                                $error = 'Member saved, but the password could not be reset.';
+                            }
+                        } elseif($create_account){
+                            if(createUser($pdo, $edit_id, $account)){
+                                logActivity($pdo, $_SESSION['user_id'], 'user_create', 'Created login account for member ID ' . $edit_id, 'success');
+                            } else {
+                                $error = 'Member saved, but the login account could not be created.';
+                            }
+                        }
+
+                        if($error === ''){
+                            logActivity($pdo, $_SESSION['user_id'], 'member_update', 'Updated member ID ' . $edit_id, 'success');
+                            redirect('app/admin/index.php?section=members&msg=updated');
+                        }
                     } elseif($result === 'self'){
                         $error = 'You cannot remove your own admin role or deactivate your own account.';
                     } else {
@@ -97,6 +180,9 @@ if($section === 'members'){
                     }
                 }
             }
+
+            // Never show a typed password again
+            $account['password'] = '';
 
         // ----- Delete -----
         } elseif($form_action === 'delete'){
@@ -108,7 +194,7 @@ if($section === 'members'){
             } elseif($result === 'self'){
                 $error = 'You cannot delete your own member record.';
             } elseif($result === 'in_use'){
-                $error = 'This member has a user account or attendance records. Deactivate the member instead.';
+                $error = 'This member has attendance records. Deactivate the member instead.';
             } else {
                 $error = 'Could not delete the member.';
             }
@@ -145,6 +231,7 @@ if($section === 'members'){
             'role'       => $member['member_role'],
             'status'     => $member['member_status']
         ];
+        $account_info = getUserByMemberId($pdo, $edit_id);
     }
 
     // Data for the members table
@@ -274,6 +361,34 @@ if($section === 'dashboard'){
                     <?php endforeach; ?>
                 </select>
                 <br>
+
+                <h4>Login Account</h4>
+
+                <?php if ($action === 'edit' && $account_info): ?>
+                    <p>Username: <?= htmlspecialchars($account_info['user_username']) ?><br>
+                       Email: <?= htmlspecialchars($account_info['user_email']) ?></p>
+                    <label>New Temporary Password (leave blank to keep the current password)</label>
+                    <input type="text" name="password" maxlength="72" autocomplete="off">
+                    <br>
+                    <p>Give the new temporary password to the member. They can change it from Change Password after logging in.</p>
+                <?php else: ?>
+                    <?php if ($action === 'edit'): ?>
+                        <p>This member has no login account yet. Fill in all three fields to create one, or leave them blank.</p>
+                    <?php endif; ?>
+                    <label>Email</label>
+                    <input type="email" name="email" maxlength="100" <?= $action === 'add' ? 'required' : '' ?>
+                           value="<?= htmlspecialchars($account['email']) ?>">
+                    <br>
+                    <label>Username</label>
+                    <input type="text" name="username" maxlength="50" <?= $action === 'add' ? 'required' : '' ?>
+                           value="<?= htmlspecialchars($account['username']) ?>">
+                    <br>
+                    <label>Temporary Password (at least 8 characters)</label>
+                    <input type="text" name="password" maxlength="72" autocomplete="off" <?= $action === 'add' ? 'required' : '' ?>>
+                    <br>
+                    <p>Give this temporary password to the member. They can change it from Change Password after logging in.</p>
+                <?php endif; ?>
+
                 <button type="submit"><?= $action === 'add' ? 'Add Member' : 'Save Changes' ?></button>
                 <a href="index.php?section=members">Cancel</a>
             </form>
@@ -295,12 +410,13 @@ if($section === 'dashboard'){
                         <th>Year Level</th>
                         <th>Role</th>
                         <th>Status</th>
+                        <th>Username</th>
                         <th>Actions</th>
                     </tr>
                     <?php foreach ($members as $m): ?>
                         <?php
                             $is_self = ((int)$m['member_id'] === (int)$_SESSION['member_id']);
-                            $has_records = ((int)$m['user_count'] + (int)$m['attendance_count']) > 0;
+                            $has_attendance = ((int)$m['attendance_count'] > 0);
                         ?>
                         <tr>
                             <td><?= (int)$m['member_id'] ?></td>
@@ -311,6 +427,7 @@ if($section === 'dashboard'){
                             <td><?= htmlspecialchars($m['member_year_level'] ?? '') ?></td>
                             <td><?= htmlspecialchars($m['member_role']) ?></td>
                             <td><?= htmlspecialchars($m['member_status']) ?></td>
+                            <td><?= $m['user_username'] !== null ? htmlspecialchars($m['user_username']) : '(no account)' ?></td>
                             <td>
                                 <a href="index.php?section=members&action=edit&id=<?= (int)$m['member_id'] ?>">Edit</a>
 
@@ -323,9 +440,9 @@ if($section === 'dashboard'){
                                             <button type="submit" name="form_action" value="activate">Activate</button>
                                         <?php endif; ?>
 
-                                        <?php if (!$has_records): ?>
+                                        <?php if (!$has_attendance): ?>
                                             <button type="submit" name="form_action" value="delete"
-                                                    onclick="return confirm('Delete this member? This cannot be undone.');">Delete</button>
+                                                    onclick="return confirm('Delete this member and their login account? This cannot be undone.');">Delete</button>
                                         <?php endif; ?>
                                     </form>
                                 <?php endif; ?>
@@ -333,10 +450,34 @@ if($section === 'dashboard'){
                         </tr>
                     <?php endforeach; ?>
                 </table>
-                <p>Members with a user account or attendance records can only be deactivated, not deleted.</p>
+                <p>Members with attendance records can only be deactivated, not deleted. A deactivated member cannot log in.</p>
             <?php endif; ?>
 
         <?php endif; ?>
+
+    <?php elseif ($section === 'password'): ?>
+
+        <h2>Change Password</h2>
+
+        <?php if ($msg): ?>
+            <p><?= htmlspecialchars($msg) ?></p>
+        <?php endif; ?>
+        <?php if ($error): ?>
+            <p><strong><?= htmlspecialchars($error) ?></strong></p>
+        <?php endif; ?>
+
+        <form method="POST" action="index.php?section=password">
+            <label>Current Password</label>
+            <input type="password" name="current_password" required>
+            <br>
+            <label>New Password (at least 8 characters)</label>
+            <input type="password" name="new_password" minlength="8" maxlength="72" required>
+            <br>
+            <label>Confirm New Password</label>
+            <input type="password" name="confirm_password" minlength="8" maxlength="72" required>
+            <br>
+            <button type="submit">Change Password</button>
+        </form>
 
     <?php else: ?>
 
