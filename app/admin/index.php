@@ -6,6 +6,7 @@ requireRole('admin');
 $sections = [
     'dashboard'  => 'Dashboard',
     'members'    => 'Members',
+    'users'      => 'User Accounts',
     'activities' => 'Activities',
     'attendance' => 'Attendance',
     'logs'       => 'Activity Logs',
@@ -240,6 +241,64 @@ if($section === 'members'){
     }
 }
 
+// ---------- User Accounts section: requests ----------
+if($section === 'users'){
+
+    // Messages shown after a successful action (?msg=...)
+    $messages = [
+        'lock'       => 'Account locked.',
+        'unlock'     => 'Account unlocked.',
+        'deactivate' => 'Account deactivated.',
+        'activate'   => 'Account activated.',
+        'reset'      => 'Password reset. Give the new temporary password to the member.'
+    ];
+    $msg = $messages[$_GET['msg'] ?? ''] ?? '';
+
+    if($_SERVER['REQUEST_METHOD'] === 'POST'){
+        $form_action = $_POST['form_action'] ?? '';
+        $post_id = (int)($_POST['user_id'] ?? 0);
+
+        // ----- Lock / unlock / deactivate / activate -----
+        if(in_array($form_action, ['lock', 'unlock', 'deactivate', 'activate'], true)){
+            $status_map = [
+                'lock'       => 'locked',
+                'unlock'     => 'active',
+                'deactivate' => 'inactive',
+                'activate'   => 'active'
+            ];
+            $new_status = $status_map[$form_action];
+            $result = setUserStatus($pdo, $post_id, $new_status);
+
+            if($result === true){
+                logActivity($pdo, $_SESSION['user_id'], 'user_' . $form_action, 'Set user ID ' . $post_id . ' to ' . $new_status, 'success');
+                redirect('app/admin/index.php?section=users&msg=' . $form_action);
+            } elseif($result === 'self'){
+                $error = 'You cannot change the status of your own account.';
+            } else {
+                $error = 'Could not change the account status.';
+            }
+
+        // ----- Reset password -----
+        } elseif($form_action === 'reset_password'){
+            $error = validatePassword($_POST['new_password'] ?? '');
+
+            if($error === '' && $post_id === (int)$_SESSION['user_id']){
+                $error = 'Use Change Password to change your own password.';
+            }
+
+            if($error === ''){
+                if(resetUserPassword($pdo, $post_id, $_POST['new_password'])){
+                    logActivity($pdo, $_SESSION['user_id'], 'password_reset', 'Reset password for user ID ' . $post_id, 'success');
+                    redirect('app/admin/index.php?section=users&msg=reset');
+                }
+                $error = 'Could not reset the password.';
+            }
+        }
+    }
+
+    $users = getAllUsers($pdo);
+}
+
 // ---------- Dashboard data ----------
 if($section === 'dashboard'){
     $total_members = $pdo->query("SELECT COUNT(*) FROM members")->fetchColumn();
@@ -453,6 +512,73 @@ if($section === 'dashboard'){
                 <p>Members with attendance records can only be deactivated, not deleted. A deactivated member cannot log in.</p>
             <?php endif; ?>
 
+        <?php endif; ?>
+
+    <?php elseif ($section === 'users'): ?>
+
+        <h2>User Accounts</h2>
+
+        <?php if ($msg): ?>
+            <p><?= htmlspecialchars($msg) ?></p>
+        <?php endif; ?>
+        <?php if ($error): ?>
+            <p><strong><?= htmlspecialchars($error) ?></strong></p>
+        <?php endif; ?>
+
+        <?php if (count($users) === 0): ?>
+            <p>No user accounts yet. Accounts are created when you add a member.</p>
+        <?php else: ?>
+            <table border="1" cellpadding="5">
+                <tr>
+                    <th>ID</th>
+                    <th>Username</th>
+                    <th>Email</th>
+                    <th>Member</th>
+                    <th>Role</th>
+                    <th>Member Status</th>
+                    <th>Account Status</th>
+                    <th>Actions</th>
+                </tr>
+                <?php foreach ($users as $u): ?>
+                    <?php $is_self_user = ((int)$u['user_id'] === (int)$_SESSION['user_id']); ?>
+                    <tr>
+                        <td><?= (int)$u['user_id'] ?></td>
+                        <td><?= htmlspecialchars($u['user_username']) ?></td>
+                        <td><?= htmlspecialchars($u['user_email']) ?></td>
+                        <td><?= htmlspecialchars($u['member_first_name'] . ' ' . $u['member_last_name']) ?></td>
+                        <td><?= htmlspecialchars($u['member_role']) ?></td>
+                        <td><?= htmlspecialchars($u['member_status']) ?></td>
+                        <td><?= htmlspecialchars($u['user_status']) ?></td>
+                        <td>
+                            <?php if ($is_self_user): ?>
+                                (your account)
+                            <?php else: ?>
+                                <form method="POST" action="index.php?section=users" style="display:inline;">
+                                    <input type="hidden" name="user_id" value="<?= (int)$u['user_id'] ?>">
+                                    <?php if ($u['user_status'] === 'active'): ?>
+                                        <button type="submit" name="form_action" value="lock">Lock</button>
+                                        <button type="submit" name="form_action" value="deactivate">Deactivate</button>
+                                    <?php elseif ($u['user_status'] === 'locked'): ?>
+                                        <button type="submit" name="form_action" value="unlock">Unlock</button>
+                                        <button type="submit" name="form_action" value="deactivate">Deactivate</button>
+                                    <?php else: ?>
+                                        <button type="submit" name="form_action" value="activate">Activate</button>
+                                    <?php endif; ?>
+                                </form>
+                                <br>
+                                <form method="POST" action="index.php?section=users" style="display:inline;">
+                                    <input type="hidden" name="user_id" value="<?= (int)$u['user_id'] ?>">
+                                    <input type="hidden" name="form_action" value="reset_password">
+                                    <input type="text" name="new_password" placeholder="New temporary password"
+                                           minlength="8" maxlength="72" autocomplete="off" required>
+                                    <button type="submit">Reset Password</button>
+                                </form>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </table>
+            <p>A locked or inactive account cannot log in. Use Change Password to change your own password.</p>
         <?php endif; ?>
 
     <?php elseif ($section === 'password'): ?>

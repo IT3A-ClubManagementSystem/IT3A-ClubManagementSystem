@@ -97,6 +97,61 @@ function insertUserRow($pdo,$member_id,$account){
     return $pdo->lastInsertId();
 }
 
+// Allowed account statuses (must match the ENUM in the users table)
+function userStatuses(){
+    return ['active', 'inactive', 'locked'];
+}
+
+// Get all login accounts with the member's name, role, and status
+function getAllUsers($pdo){
+    $stmt = $pdo->query("
+        SELECT
+            u.user_id,
+            u.user_username,
+            u.user_email,
+            u.user_status,
+            m.member_first_name,
+            m.member_last_name,
+            m.member_role,
+            m.member_status
+        FROM users u
+        INNER JOIN members m
+            ON u.member_id = m.member_id
+        ORDER BY u.user_id DESC
+    ");
+
+    return $stmt->fetchAll();
+}
+
+// Admin only: set an account to active, inactive, or locked.
+// Returns true, 'self' (cannot change your own account), or false.
+function setUserStatus($pdo,$user_id,$status){
+    if(($_SESSION['user_role'] ?? '') !== 'admin' || !in_array($status, userStatuses(), true)){
+        return false;
+    }
+
+    if((int)$user_id === (int)($_SESSION['user_id'] ?? 0)){
+        return 'self';
+    }
+
+    try{
+        $stmt = $pdo->prepare("
+            UPDATE users
+            SET user_status = :status
+            WHERE user_id = :user_id
+        ");
+
+        return $stmt->execute([
+            'status'  => $status,
+            'user_id' => $user_id
+        ]);
+
+    } catch (PDOException $e) {
+        error_log("User Status Error: " . $e->getMessage());
+        return false;
+    }
+}
+
 // Admin only: create a login account for an existing member. Returns user_id or false.
 function createUser($pdo,$member_id,$account){
     if(($_SESSION['user_role'] ?? '') !== 'admin'){
