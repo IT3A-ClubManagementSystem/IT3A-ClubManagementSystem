@@ -38,7 +38,7 @@ function validateMemberData($data){
     return '';
 }
 
-// Get all members (newest first) with the number of linked records
+// Get all members (newest first) with their login username and attendance count
 function getAllMembers($pdo){
     $stmt = $pdo->query("
         SELECT
@@ -50,9 +50,11 @@ function getAllMembers($pdo){
             m.member_year_level,
             m.member_role,
             m.member_status,
-            (SELECT COUNT(*) FROM users u WHERE u.member_id = m.member_id) AS user_count,
+            u.user_username,
             (SELECT COUNT(*) FROM attendance a WHERE a.member_id = m.member_id) AS attendance_count
         FROM members m
+        LEFT JOIN users u
+            ON u.member_id = m.member_id
         ORDER BY m.member_id DESC
     ");
 
@@ -99,13 +101,17 @@ function memberStudentIdExists($pdo,$student_id,$exclude_id=0){
     return (bool) $stmt->fetchColumn();
 }
 
-// Add a member. Returns the new member_id, or false on failure.
-function addMember($pdo,$data){
+// Add a member together with their login account (temporary password).
+// Both rows are saved in one transaction: if one fails, neither is saved.
+// Returns the new member_id, or false on failure.
+function addMember($pdo,$data,$account){
     if(!canManageMembers()){
         return false;
     }
 
     try{
+        $pdo->beginTransaction();
+
         $stmt = $pdo->prepare("
             INSERT INTO members(
                 member_student_id,
@@ -137,9 +143,19 @@ function addMember($pdo,$data){
             'status'     => $data['status']
         ]);
 
-        return $pdo->lastInsertId();
+        $member_id = $pdo->lastInsertId();
+
+        // Create the login account for the new member (functions/users.php)
+        insertUserRow($pdo, $member_id, $account);
+
+        $pdo->commit();
+
+        return $member_id;
 
     } catch (PDOException $e) {
+        if($pdo->inTransaction()){
+            $pdo->rollBack();
+        }
         error_log("Add Member Error: " . $e->getMessage());
         return false;
     }
@@ -215,9 +231,9 @@ function setMemberStatus($pdo,$member_id,$status){
     }
 }
 
-// Delete a member. Returns true, 'self', 'in_use', or false.
-// A member with a user account or attendance records cannot be deleted
-// (deactivate instead). The database also blocks it (ON DELETE RESTRICT).
+// Delete a member and their login account. Returns true, 'self', 'in_use', or false.
+// A member with attendance records cannot be deleted (deactivate instead).
+// The database also blocks it (ON DELETE RESTRICT).
 function deleteMember($pdo,$member_id){
     if(!canManageMembers()){
         return false;
@@ -228,25 +244,30 @@ function deleteMember($pdo,$member_id){
     }
 
     try{
-        $stmt = $pdo->prepare("
-            SELECT
-                (SELECT COUNT(*) FROM users WHERE member_id = :id_users)
-                + (SELECT COUNT(*) FROM attendance WHERE member_id = :id_attendance)
-        ");
-        $stmt->execute([
-            'id_users'      => $member_id,
-            'id_attendance' => $member_id
-        ]);
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM attendance WHERE member_id = :member_id");
+        $stmt->execute(['member_id' => $member_id]);
 
         if((int)$stmt->fetchColumn() > 0){
             return 'in_use';
         }
 
-        $stmt = $pdo->prepare("DELETE FROM members WHERE member_id = :member_id");
+        $pdo->beginTransaction();
 
-        return $stmt->execute(['member_id' => $member_id]);
+        // Delete the login account first (users references members)
+        $stmt = $pdo->prepare("DELETE FROM users WHERE member_id = :member_id");
+        $stmt->execute(['member_id' => $member_id]);
+
+        $stmt = $pdo->prepare("DELETE FROM members WHERE member_id = :member_id");
+        $stmt->execute(['member_id' => $member_id]);
+
+        $pdo->commit();
+
+        return true;
 
     } catch (PDOException $e) {
+        if($pdo->inTransaction()){
+            $pdo->rollBack();
+        }
         error_log("Delete Member Error: " . $e->getMessage());
         return false;
     }
