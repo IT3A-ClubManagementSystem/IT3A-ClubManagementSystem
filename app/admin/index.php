@@ -20,7 +20,140 @@ if(!array_key_exists($section, $sections)){
     $section = 'dashboard';
 }
 
-// ---------- Section data ----------
+$error = '';
+
+// ---------- Members section: requests ----------
+if($section === 'members'){
+
+    // Messages shown after a successful action (?msg=...)
+    $messages = [
+        'added'       => 'Member added.',
+        'updated'     => 'Member updated.',
+        'deleted'     => 'Member deleted.',
+        'deactivated' => 'Member deactivated.',
+        'activated'   => 'Member activated.'
+    ];
+    $msg = $messages[$_GET['msg'] ?? ''] ?? '';
+
+    $action = $_GET['action'] ?? '';        // '', 'add', or 'edit'
+    $edit_id = (int)($_GET['id'] ?? 0);
+
+    // Form values (defaults for a new member)
+    $form = [
+        'student_id' => '',
+        'first_name' => '',
+        'last_name'  => '',
+        'course'     => '',
+        'year_level' => '',
+        'role'       => 'member',
+        'status'     => 'active'
+    ];
+
+    if($_SERVER['REQUEST_METHOD'] === 'POST'){
+        $form_action = $_POST['form_action'] ?? '';
+        $post_id = (int)($_POST['member_id'] ?? 0);
+
+        // ----- Add or edit -----
+        if($form_action === 'add' || $form_action === 'edit'){
+            $action = $form_action;
+            $edit_id = $post_id;
+
+            $form = [
+                'student_id' => trim($_POST['student_id'] ?? ''),
+                'first_name' => trim($_POST['first_name'] ?? ''),
+                'last_name'  => trim($_POST['last_name'] ?? ''),
+                'course'     => trim($_POST['course'] ?? ''),
+                'year_level' => trim($_POST['year_level'] ?? ''),
+                'role'       => $_POST['role'] ?? '',
+                'status'     => $_POST['status'] ?? ''
+            ];
+
+            $error = validateMemberData($form);
+
+            if($error === '' && memberStudentIdExists($pdo, $form['student_id'], $form_action === 'edit' ? $edit_id : 0)){
+                $error = 'That student ID is already used by another member.';
+            }
+
+            if($error === ''){
+                if($form_action === 'add'){
+                    $new_id = addMember($pdo, $form);
+
+                    if($new_id){
+                        logActivity($pdo, $_SESSION['user_id'], 'member_add', 'Added member ID ' . $new_id, 'success');
+                        redirect('app/admin/index.php?section=members&msg=added');
+                    }
+                    $error = 'Could not add the member.';
+
+                } else {
+                    $result = updateMember($pdo, $edit_id, $form);
+
+                    if($result === true){
+                        logActivity($pdo, $_SESSION['user_id'], 'member_update', 'Updated member ID ' . $edit_id, 'success');
+                        redirect('app/admin/index.php?section=members&msg=updated');
+                    } elseif($result === 'self'){
+                        $error = 'You cannot remove your own admin role or deactivate your own account.';
+                    } else {
+                        $error = 'Could not update the member.';
+                    }
+                }
+            }
+
+        // ----- Delete -----
+        } elseif($form_action === 'delete'){
+            $result = deleteMember($pdo, $post_id);
+
+            if($result === true){
+                logActivity($pdo, $_SESSION['user_id'], 'member_delete', 'Deleted member ID ' . $post_id, 'success');
+                redirect('app/admin/index.php?section=members&msg=deleted');
+            } elseif($result === 'self'){
+                $error = 'You cannot delete your own member record.';
+            } elseif($result === 'in_use'){
+                $error = 'This member has a user account or attendance records. Deactivate the member instead.';
+            } else {
+                $error = 'Could not delete the member.';
+            }
+
+        // ----- Activate / deactivate -----
+        } elseif($form_action === 'activate' || $form_action === 'deactivate'){
+            $new_status = ($form_action === 'activate') ? 'active' : 'inactive';
+            $result = setMemberStatus($pdo, $post_id, $new_status);
+
+            if($result === true){
+                logActivity($pdo, $_SESSION['user_id'], 'member_' . $form_action, 'Set member ID ' . $post_id . ' to ' . $new_status, 'success');
+                redirect('app/admin/index.php?section=members&msg=' . $form_action . 'd');
+            } elseif($result === 'self'){
+                $error = 'You cannot change the status of your own member record.';
+            } else {
+                $error = 'Could not change the member status.';
+            }
+        }
+
+    } elseif($action === 'edit'){
+        // Opening the edit form: load the member
+        $member = getMemberById($pdo, $edit_id);
+
+        if(!$member){
+            redirect('app/admin/index.php?section=members');
+        }
+
+        $form = [
+            'student_id' => $member['member_student_id'],
+            'first_name' => $member['member_first_name'],
+            'last_name'  => $member['member_last_name'],
+            'course'     => $member['member_course'],
+            'year_level' => $member['member_year_level'] ?? '',
+            'role'       => $member['member_role'],
+            'status'     => $member['member_status']
+        ];
+    }
+
+    // Data for the members table
+    if($action !== 'add' && $action !== 'edit'){
+        $members = getAllMembers($pdo);
+    }
+}
+
+// ---------- Dashboard data ----------
 if($section === 'dashboard'){
     $total_members = $pdo->query("SELECT COUNT(*) FROM members")->fetchColumn();
     $total_activities = $pdo->query("SELECT COUNT(*) FROM activities")->fetchColumn();
@@ -86,6 +219,123 @@ if($section === 'dashboard'){
                     </tr>
                 <?php endforeach; ?>
             </table>
+        <?php endif; ?>
+
+    <?php elseif ($section === 'members'): ?>
+
+        <h2>Members</h2>
+
+        <?php if ($msg): ?>
+            <p><?= htmlspecialchars($msg) ?></p>
+        <?php endif; ?>
+        <?php if ($error): ?>
+            <p><strong><?= htmlspecialchars($error) ?></strong></p>
+        <?php endif; ?>
+
+        <?php if ($action === 'add' || $action === 'edit'): ?>
+
+            <h3><?= $action === 'add' ? 'Add Member' : 'Edit Member' ?></h3>
+
+            <form method="POST" action="index.php?section=members&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="form_action" value="<?= $action ?>">
+                <input type="hidden" name="member_id" value="<?= (int)$edit_id ?>">
+
+                <label>Student ID</label>
+                <input type="text" name="student_id" maxlength="50" required
+                       value="<?= htmlspecialchars($form['student_id']) ?>">
+                <br>
+                <label>First Name</label>
+                <input type="text" name="first_name" maxlength="50" required
+                       value="<?= htmlspecialchars($form['first_name']) ?>">
+                <br>
+                <label>Last Name</label>
+                <input type="text" name="last_name" maxlength="50" required
+                       value="<?= htmlspecialchars($form['last_name']) ?>">
+                <br>
+                <label>Course</label>
+                <input type="text" name="course" maxlength="50" required
+                       value="<?= htmlspecialchars($form['course']) ?>">
+                <br>
+                <label>Year Level</label>
+                <input type="text" name="year_level" maxlength="20"
+                       value="<?= htmlspecialchars($form['year_level']) ?>">
+                <br>
+                <label>Role</label>
+                <select name="role">
+                    <?php foreach (memberRoles() as $r): ?>
+                        <option value="<?= $r ?>" <?= $form['role'] === $r ? 'selected' : '' ?>><?= ucfirst($r) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <br>
+                <label>Status</label>
+                <select name="status">
+                    <?php foreach (memberStatuses() as $s): ?>
+                        <option value="<?= $s ?>" <?= $form['status'] === $s ? 'selected' : '' ?>><?= ucfirst($s) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <br>
+                <button type="submit"><?= $action === 'add' ? 'Add Member' : 'Save Changes' ?></button>
+                <a href="index.php?section=members">Cancel</a>
+            </form>
+
+        <?php else: ?>
+
+            <p><a href="index.php?section=members&action=add">Add Member</a></p>
+
+            <?php if (count($members) === 0): ?>
+                <p>No members yet.</p>
+            <?php else: ?>
+                <table border="1" cellpadding="5">
+                    <tr>
+                        <th>ID</th>
+                        <th>Student ID</th>
+                        <th>First Name</th>
+                        <th>Last Name</th>
+                        <th>Course</th>
+                        <th>Year Level</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                    <?php foreach ($members as $m): ?>
+                        <?php
+                            $is_self = ((int)$m['member_id'] === (int)$_SESSION['member_id']);
+                            $has_records = ((int)$m['user_count'] + (int)$m['attendance_count']) > 0;
+                        ?>
+                        <tr>
+                            <td><?= (int)$m['member_id'] ?></td>
+                            <td><?= htmlspecialchars($m['member_student_id']) ?></td>
+                            <td><?= htmlspecialchars($m['member_first_name']) ?></td>
+                            <td><?= htmlspecialchars($m['member_last_name']) ?></td>
+                            <td><?= htmlspecialchars($m['member_course']) ?></td>
+                            <td><?= htmlspecialchars($m['member_year_level'] ?? '') ?></td>
+                            <td><?= htmlspecialchars($m['member_role']) ?></td>
+                            <td><?= htmlspecialchars($m['member_status']) ?></td>
+                            <td>
+                                <a href="index.php?section=members&action=edit&id=<?= (int)$m['member_id'] ?>">Edit</a>
+
+                                <?php if (!$is_self): ?>
+                                    <form method="POST" action="index.php?section=members" style="display:inline;">
+                                        <input type="hidden" name="member_id" value="<?= (int)$m['member_id'] ?>">
+                                        <?php if ($m['member_status'] === 'active'): ?>
+                                            <button type="submit" name="form_action" value="deactivate">Deactivate</button>
+                                        <?php else: ?>
+                                            <button type="submit" name="form_action" value="activate">Activate</button>
+                                        <?php endif; ?>
+
+                                        <?php if (!$has_records): ?>
+                                            <button type="submit" name="form_action" value="delete"
+                                                    onclick="return confirm('Delete this member? This cannot be undone.');">Delete</button>
+                                        <?php endif; ?>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </table>
+                <p>Members with a user account or attendance records can only be deactivated, not deleted.</p>
+            <?php endif; ?>
+
         <?php endif; ?>
 
     <?php else: ?>
