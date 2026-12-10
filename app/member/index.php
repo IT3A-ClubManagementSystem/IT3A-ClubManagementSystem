@@ -42,6 +42,12 @@ if($section === 'password'){
     }
 }
 
+// ---------- My Attendance section: data ----------
+if($section === 'attendance'){
+    // Only the logged-in member's own records (member_id comes from the session)
+    $my_attendance = getMemberAttendance($pdo, $_SESSION['member_id']);
+}
+
 // ---------- Activities section: data ----------
 if($section === 'activities'){
     // The member's own name for the welcome message
@@ -94,6 +100,36 @@ if($section === 'activities'){
                         <td><?= htmlspecialchars($activity['activity_start_time']) ?>
                             - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
                         <td><?= htmlspecialchars($activity['activity_status']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </table>
+        <?php endif; ?>
+
+    <?php elseif ($section === 'attendance'): ?>
+
+        <h2>My Attendance</h2>
+
+        <?php if (count($my_attendance) === 0): ?>
+            <p>You have no attendance records yet.</p>
+        <?php else: ?>
+            <table border="1" cellpadding="5">
+                <tr>
+                    <th>Activity</th>
+                    <th>Location</th>
+                    <th>Date</th>
+                    <th>Time</th>
+                    <th>Status</th>
+                    <th>Remarks</th>
+                </tr>
+                <?php foreach ($my_attendance as $record): ?>
+                    <tr>
+                        <td><?= htmlspecialchars($record['activity_name']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_location']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_date']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_start_time']) ?>
+                            - <?= htmlspecialchars($record['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($record['attendance_status']) ?></td>
+                        <td><?= htmlspecialchars($record['attendance_remarks'] ?? '') ?></td>
                     </tr>
                 <?php endforeach; ?>
             </table>
