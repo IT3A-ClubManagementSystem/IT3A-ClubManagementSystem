@@ -1,9 +1,12 @@
 <?php
+// Database functions for the activities table (club activities).
+
+// Allowed activity statuses (must match the ENUM in the activities table)
 function activityStatuses(){
     return ['upcoming', 'ongoing', 'completed'];
 }
 
-// Only admins and officers may add activities
+// Only admins and officers may add and edit activities (only admins may delete them)
 function canManageActivities(){
     return in_array($_SESSION['user_role'] ?? '', ['admin', 'officer'], true);
 }
@@ -60,7 +63,8 @@ function getAllActivities($pdo){
             activity_date,
             activity_start_time,
             activity_end_time,
-            activity_status
+            activity_status,
+            (SELECT COUNT(*) FROM attendance a WHERE a.activity_id = activities.activity_id) AS attendance_count
         FROM activities
         ORDER BY
             (activity_status = 'completed') ASC,
@@ -113,6 +117,95 @@ function addActivity($pdo,$data){
 
     } catch (PDOException $e) {
         error_log("Add Activity Error: " . $e->getMessage());
+        return false;
+    }
+}
+
+// Get one activity by ID (false if not found)
+function getActivityById($pdo,$activity_id){
+    $stmt = $pdo->prepare("
+        SELECT
+            activity_id,
+            activity_name,
+            activity_description,
+            activity_location,
+            activity_date,
+            activity_start_time,
+            activity_end_time,
+            activity_status
+        FROM activities
+        WHERE activity_id = :activity_id
+        LIMIT 1
+    ");
+
+    $stmt->execute(['activity_id' => $activity_id]);
+
+    return $stmt->fetch();
+}
+
+// Update an activity (admin or officer only). Returns true or false.
+function updateActivity($pdo,$activity_id,$data){
+    if(!canManageActivities()){
+        return false;
+    }
+
+    if(!getActivityById($pdo, $activity_id)){
+        return false;
+    }
+
+    try{
+        $stmt = $pdo->prepare("
+            UPDATE activities
+            SET
+                activity_name = :name,
+                activity_description = :description,
+                activity_location = :location,
+                activity_date = :date,
+                activity_start_time = :start_time,
+                activity_end_time = :end_time,
+                activity_status = :status
+            WHERE activity_id = :activity_id
+        ");
+
+        return $stmt->execute([
+            'name'        => $data['name'],
+            'description' => $data['description'] === '' ? null : $data['description'],
+            'location'    => $data['location'],
+            'date'        => $data['date'],
+            'start_time'  => normalizeTime($data['start_time']),
+            'end_time'    => normalizeTime($data['end_time']),
+            'status'      => $data['status'],
+            'activity_id' => $activity_id
+        ]);
+
+    } catch (PDOException $e) {
+        error_log("Update Activity Error: " . $e->getMessage());
+        return false;
+    }
+}
+
+// Delete an activity (ADMIN ONLY). Returns true, 'in_use', or false.
+// An activity with attendance records cannot be deleted
+// (the database also blocks it: ON DELETE RESTRICT).
+function deleteActivity($pdo,$activity_id){
+    if(($_SESSION['user_role'] ?? '') !== 'admin'){
+        return false;
+    }
+
+    try{
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM attendance WHERE activity_id = :activity_id");
+        $stmt->execute(['activity_id' => $activity_id]);
+
+        if((int)$stmt->fetchColumn() > 0){
+            return 'in_use';
+        }
+
+        $stmt = $pdo->prepare("DELETE FROM activities WHERE activity_id = :activity_id");
+
+        return $stmt->execute(['activity_id' => $activity_id]);
+
+    } catch (PDOException $e) {
+        error_log("Delete Activity Error: " . $e->getMessage());
         return false;
     }
 }

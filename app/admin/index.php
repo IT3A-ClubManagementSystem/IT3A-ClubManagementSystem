@@ -247,11 +247,16 @@ if($section === 'activities'){
         ? $member['member_first_name'] . ' ' . $member['member_last_name']
         : $_SESSION['user_username'];
 
-    $action = $_GET['action'] ?? '';      // '' or 'add'
+    // Messages shown after a successful action (?msg=...)
+    $messages = [
+        'added'   => 'Activity added.',
+        'updated' => 'Activity updated.',
+        'deleted' => 'Activity deleted.'
+    ];
+    $msg = $messages[$_GET['msg'] ?? ''] ?? '';
 
-    if(($_GET['msg'] ?? '') === 'added'){
-        $msg = 'Activity added.';
-    }
+    $action = $_GET['action'] ?? '';        // '', 'add', or 'edit'
+    $edit_id = (int)($_GET['id'] ?? 0);
 
     // Form values (defaults for a new activity)
     $form = [
@@ -264,31 +269,77 @@ if($section === 'activities'){
         'status'      => 'upcoming'
     ];
 
-    // ----- Add activity -----
-    if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? '') === 'add'){
-        $action = 'add';
+    if($_SERVER['REQUEST_METHOD'] === 'POST'){
+        $form_action = $_POST['form_action'] ?? '';
+        $post_id = (int)($_POST['activity_id'] ?? 0);
+
+        // ----- Add or edit -----
+        if($form_action === 'add' || $form_action === 'edit'){
+            $action = $form_action;
+            $edit_id = $post_id;
+
+            $form = [
+                'name'        => trim($_POST['name'] ?? ''),
+                'description' => trim($_POST['description'] ?? ''),
+                'location'    => trim($_POST['location'] ?? ''),
+                'date'        => trim($_POST['date'] ?? ''),
+                'start_time'  => trim($_POST['start_time'] ?? ''),
+                'end_time'    => trim($_POST['end_time'] ?? ''),
+                'status'      => $_POST['status'] ?? ''
+            ];
+
+            $error = validateActivityData($form);
+
+            if($error === ''){
+                if($form_action === 'add'){
+                    $new_id = addActivity($pdo, $form);
+
+                    if($new_id){
+                        logActivity($pdo, $_SESSION['user_id'], 'activity_add', 'Added activity ID ' . $new_id, 'success');
+                        redirect('app/admin/index.php?section=activities&msg=added');
+                    }
+                    $error = 'Could not add the activity.';
+
+                } else {
+                    if(updateActivity($pdo, $edit_id, $form)){
+                        logActivity($pdo, $_SESSION['user_id'], 'activity_update', 'Updated activity ID ' . $edit_id, 'success');
+                        redirect('app/admin/index.php?section=activities&msg=updated');
+                    }
+                    $error = 'Could not update the activity.';
+                }
+            }
+
+        // ----- Delete (admin only) -----
+        } elseif($form_action === 'delete'){
+            $result = deleteActivity($pdo, $post_id);
+
+            if($result === true){
+                logActivity($pdo, $_SESSION['user_id'], 'activity_delete', 'Deleted activity ID ' . $post_id, 'success');
+                redirect('app/admin/index.php?section=activities&msg=deleted');
+            } elseif($result === 'in_use'){
+                $error = 'This activity has attendance records and cannot be deleted.';
+            } else {
+                $error = 'Could not delete the activity.';
+            }
+        }
+
+    } elseif($action === 'edit'){
+        // Opening the edit form: load the activity
+        $activity = getActivityById($pdo, $edit_id);
+
+        if(!$activity){
+            redirect('app/admin/index.php?section=activities');
+        }
 
         $form = [
-            'name'        => trim($_POST['name'] ?? ''),
-            'description' => trim($_POST['description'] ?? ''),
-            'location'    => trim($_POST['location'] ?? ''),
-            'date'        => trim($_POST['date'] ?? ''),
-            'start_time'  => trim($_POST['start_time'] ?? ''),
-            'end_time'    => trim($_POST['end_time'] ?? ''),
-            'status'      => $_POST['status'] ?? ''
+            'name'        => $activity['activity_name'],
+            'description' => $activity['activity_description'] ?? '',
+            'location'    => $activity['activity_location'],
+            'date'        => $activity['activity_date'],
+            'start_time'  => substr($activity['activity_start_time'], 0, 5),
+            'end_time'    => substr($activity['activity_end_time'], 0, 5),
+            'status'      => $activity['activity_status']
         ];
-
-        $error = validateActivityData($form);
-
-        if($error === ''){
-            $new_id = addActivity($pdo, $form);
-
-            if($new_id){
-                logActivity($pdo, $_SESSION['user_id'], 'activity_add', 'Added activity ID ' . $new_id, 'success');
-                redirect('app/admin/index.php?section=activities&msg=added');
-            }
-            $error = 'Could not add the activity.';
-        }
     }
 
     $activities = getAllActivities($pdo);
@@ -312,16 +363,17 @@ if($section === 'activities'){
 
     <?php if ($section === 'activities'): ?>
 
-        <?php if ($action === 'add'): ?>
+        <?php if ($action === 'add' || $action === 'edit'): ?>
 
-            <h2>Add Activity</h2>
+            <h2><?= $action === 'add' ? 'Add Activity' : 'Edit Activity' ?></h2>
 
             <?php if ($error): ?>
                 <p><strong><?= htmlspecialchars($error) ?></strong></p>
             <?php endif; ?>
 
-            <form method="POST" action="index.php?section=activities&action=add">
-                <input type="hidden" name="form_action" value="add">
+            <form method="POST" action="index.php?section=activities&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="form_action" value="<?= $action ?>">
+                <input type="hidden" name="activity_id" value="<?= (int)$edit_id ?>">
 
                 <label>Activity Name</label>
                 <input type="text" name="name" maxlength="100" required
@@ -354,45 +406,60 @@ if($section === 'activities'){
                     <?php endforeach; ?>
                 </select>
                 <br>
-                <button type="submit">Add Activity</button>
+                <button type="submit"><?= $action === 'add' ? 'Add Activity' : 'Save Changes' ?></button>
                 <a href="index.php?section=activities">Cancel</a>
             </form>
 
         <?php else: ?>
 
-        <h2>Welcome, <?= htmlspecialchars($admin_name) ?>!</h2>
+            <h2>Welcome, <?= htmlspecialchars($admin_name) ?>!</h2>
 
-        <?php if ($msg): ?>
-            <p><?= htmlspecialchars($msg) ?></p>
-        <?php endif; ?>
+            <?php if ($msg): ?>
+                <p><?= htmlspecialchars($msg) ?></p>
+            <?php endif; ?>
+            <?php if ($error): ?>
+                <p><strong><?= htmlspecialchars($error) ?></strong></p>
+            <?php endif; ?>
 
-        <p><a href="index.php?section=activities&action=add">Add Activity</a></p>
+            <p><a href="index.php?section=activities&action=add">Add Activity</a></p>
 
-        <?php if (count($activities) === 0): ?>
-            <p>No activities yet.</p>
-        <?php else: ?>
-            <table border="1" cellpadding="5">
-                <tr>
-                    <th>Activity</th>
-                    <th>Description</th>
-                    <th>Location</th>
-                    <th>Date</th>
-                    <th>Time</th>
-                    <th>Status</th>
-                </tr>
-                <?php foreach ($activities as $activity): ?>
+            <?php if (count($activities) === 0): ?>
+                <p>No activities yet.</p>
+            <?php else: ?>
+                <table border="1" cellpadding="5">
                     <tr>
-                        <td><?= htmlspecialchars($activity['activity_name']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_description'] ?? '') ?></td>
-                        <td><?= htmlspecialchars($activity['activity_location']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_date']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_start_time']) ?>
-                            - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_status']) ?></td>
+                        <th>Activity</th>
+                        <th>Description</th>
+                        <th>Location</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        <th>Actions</th>
                     </tr>
-                <?php endforeach; ?>
-            </table>
-        <?php endif; ?>
+                    <?php foreach ($activities as $activity): ?>
+                        <tr>
+                            <td><?= htmlspecialchars($activity['activity_name']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_description'] ?? '') ?></td>
+                            <td><?= htmlspecialchars($activity['activity_location']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_date']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_start_time']) ?>
+                                - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_status']) ?></td>
+                            <td>
+                                <a href="index.php?section=activities&action=edit&id=<?= (int)$activity['activity_id'] ?>">Edit</a>
+                                <?php if ((int)$activity['attendance_count'] === 0): ?>
+                                    <form method="POST" action="index.php?section=activities" style="display:inline;">
+                                        <input type="hidden" name="activity_id" value="<?= (int)$activity['activity_id'] ?>">
+                                        <button type="submit" name="form_action" value="delete"
+                                                onclick="return confirm('Delete this activity? This cannot be undone.');">Delete</button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </table>
+            <p>Activities with attendance records cannot be deleted.</p>
+            <?php endif; ?>
 
         <?php endif; ?>
 
