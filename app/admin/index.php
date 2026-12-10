@@ -4,20 +4,18 @@ requireRole('admin');
 
 // Sections this role can open (section key => link label)
 $sections = [
-    'dashboard'  => 'Dashboard',
-    'members'    => 'Members',
-    'users'      => 'User Accounts',
     'activities' => 'Activities',
+    'members'    => 'Members',
     'attendance' => 'Attendance',
     'logs'       => 'Activity Logs',
-    'sessions'   => 'User Sessions',
     'password'   => 'Change Password'
 ];
 
-// Current section (default: dashboard). Unknown values fall back to dashboard.
-$section = $_GET['section'] ?? 'dashboard';
+// Current section (default: activities, the page admins see after login).
+// Unknown values fall back to activities.
+$section = $_GET['section'] ?? 'activities';
 if(!array_key_exists($section, $sections)){
-    $section = 'dashboard';
+    $section = 'activities';
 }
 
 $error = '';
@@ -241,81 +239,15 @@ if($section === 'members'){
     }
 }
 
-// ---------- User Accounts section: requests ----------
-if($section === 'users'){
+// ---------- Activities section: data ----------
+if($section === 'activities'){
+    // The admin's own name for the welcome message
+    $member = getMemberById($pdo, $_SESSION['member_id']);
+    $admin_name = $member
+        ? $member['member_first_name'] . ' ' . $member['member_last_name']
+        : $_SESSION['user_username'];
 
-    // Messages shown after a successful action (?msg=...)
-    $messages = [
-        'lock'       => 'Account locked.',
-        'unlock'     => 'Account unlocked.',
-        'deactivate' => 'Account deactivated.',
-        'activate'   => 'Account activated.',
-        'reset'      => 'Password reset. Give the new temporary password to the member.'
-    ];
-    $msg = $messages[$_GET['msg'] ?? ''] ?? '';
-
-    if($_SERVER['REQUEST_METHOD'] === 'POST'){
-        $form_action = $_POST['form_action'] ?? '';
-        $post_id = (int)($_POST['user_id'] ?? 0);
-
-        // ----- Lock / unlock / deactivate / activate -----
-        if(in_array($form_action, ['lock', 'unlock', 'deactivate', 'activate'], true)){
-            $status_map = [
-                'lock'       => 'locked',
-                'unlock'     => 'active',
-                'deactivate' => 'inactive',
-                'activate'   => 'active'
-            ];
-            $new_status = $status_map[$form_action];
-            $result = setUserStatus($pdo, $post_id, $new_status);
-
-            if($result === true){
-                logActivity($pdo, $_SESSION['user_id'], 'user_' . $form_action, 'Set user ID ' . $post_id . ' to ' . $new_status, 'success');
-                redirect('app/admin/index.php?section=users&msg=' . $form_action);
-            } elseif($result === 'self'){
-                $error = 'You cannot change the status of your own account.';
-            } else {
-                $error = 'Could not change the account status.';
-            }
-
-        // ----- Reset password -----
-        } elseif($form_action === 'reset_password'){
-            $error = validatePassword($_POST['new_password'] ?? '');
-
-            if($error === '' && $post_id === (int)$_SESSION['user_id']){
-                $error = 'Use Change Password to change your own password.';
-            }
-
-            if($error === ''){
-                if(resetUserPassword($pdo, $post_id, $_POST['new_password'])){
-                    logActivity($pdo, $_SESSION['user_id'], 'password_reset', 'Reset password for user ID ' . $post_id, 'success');
-                    redirect('app/admin/index.php?section=users&msg=reset');
-                }
-                $error = 'Could not reset the password.';
-            }
-        }
-    }
-
-    $users = getAllUsers($pdo);
-}
-
-// ---------- Dashboard data ----------
-if($section === 'dashboard'){
-    $total_members = $pdo->query("SELECT COUNT(*) FROM members")->fetchColumn();
-    $total_activities = $pdo->query("SELECT COUNT(*) FROM activities")->fetchColumn();
-
-    $upcoming = $pdo->query("
-        SELECT
-            activity_name,
-            activity_location,
-            activity_date,
-            activity_start_time,
-            activity_end_time
-        FROM activities
-        WHERE activity_status = 'upcoming'
-        ORDER BY activity_date ASC, activity_start_time ASC
-        LIMIT 5
-    ")->fetchAll();
+    $activities = getAllActivities($pdo);
 }
 ?>
 <!DOCTYPE html>
@@ -334,34 +266,31 @@ if($section === 'dashboard'){
 
     <hr>
 
-    <?php if ($section === 'dashboard'): ?>
+    <?php if ($section === 'activities'): ?>
 
-        <h2>Admin Dashboard</h2>
-        <p>Welcome, <?= htmlspecialchars($_SESSION['user_username']) ?></p>
+        <h2>Welcome, <?= htmlspecialchars($admin_name) ?>!</h2>
 
-        <ul>
-            <li>Total members: <?= (int)$total_members ?></li>
-            <li>Total activities: <?= (int)$total_activities ?></li>
-        </ul>
-
-        <h3>Upcoming Activities</h3>
-        <?php if (count($upcoming) === 0): ?>
-            <p>No upcoming activities.</p>
+        <?php if (count($activities) === 0): ?>
+            <p>No activities yet.</p>
         <?php else: ?>
             <table border="1" cellpadding="5">
                 <tr>
                     <th>Activity</th>
+                    <th>Description</th>
                     <th>Location</th>
                     <th>Date</th>
                     <th>Time</th>
+                    <th>Status</th>
                 </tr>
-                <?php foreach ($upcoming as $activity): ?>
+                <?php foreach ($activities as $activity): ?>
                     <tr>
                         <td><?= htmlspecialchars($activity['activity_name']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_description'] ?? '') ?></td>
                         <td><?= htmlspecialchars($activity['activity_location']) ?></td>
                         <td><?= htmlspecialchars($activity['activity_date']) ?></td>
                         <td><?= htmlspecialchars($activity['activity_start_time']) ?>
                             - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_status']) ?></td>
                     </tr>
                 <?php endforeach; ?>
             </table>
@@ -512,73 +441,6 @@ if($section === 'dashboard'){
                 <p>Members with attendance records can only be deactivated, not deleted. A deactivated member cannot log in.</p>
             <?php endif; ?>
 
-        <?php endif; ?>
-
-    <?php elseif ($section === 'users'): ?>
-
-        <h2>User Accounts</h2>
-
-        <?php if ($msg): ?>
-            <p><?= htmlspecialchars($msg) ?></p>
-        <?php endif; ?>
-        <?php if ($error): ?>
-            <p><strong><?= htmlspecialchars($error) ?></strong></p>
-        <?php endif; ?>
-
-        <?php if (count($users) === 0): ?>
-            <p>No user accounts yet. Accounts are created when you add a member.</p>
-        <?php else: ?>
-            <table border="1" cellpadding="5">
-                <tr>
-                    <th>ID</th>
-                    <th>Username</th>
-                    <th>Email</th>
-                    <th>Member</th>
-                    <th>Role</th>
-                    <th>Member Status</th>
-                    <th>Account Status</th>
-                    <th>Actions</th>
-                </tr>
-                <?php foreach ($users as $u): ?>
-                    <?php $is_self_user = ((int)$u['user_id'] === (int)$_SESSION['user_id']); ?>
-                    <tr>
-                        <td><?= (int)$u['user_id'] ?></td>
-                        <td><?= htmlspecialchars($u['user_username']) ?></td>
-                        <td><?= htmlspecialchars($u['user_email']) ?></td>
-                        <td><?= htmlspecialchars($u['member_first_name'] . ' ' . $u['member_last_name']) ?></td>
-                        <td><?= htmlspecialchars($u['member_role']) ?></td>
-                        <td><?= htmlspecialchars($u['member_status']) ?></td>
-                        <td><?= htmlspecialchars($u['user_status']) ?></td>
-                        <td>
-                            <?php if ($is_self_user): ?>
-                                (your account)
-                            <?php else: ?>
-                                <form method="POST" action="index.php?section=users" style="display:inline;">
-                                    <input type="hidden" name="user_id" value="<?= (int)$u['user_id'] ?>">
-                                    <?php if ($u['user_status'] === 'active'): ?>
-                                        <button type="submit" name="form_action" value="lock">Lock</button>
-                                        <button type="submit" name="form_action" value="deactivate">Deactivate</button>
-                                    <?php elseif ($u['user_status'] === 'locked'): ?>
-                                        <button type="submit" name="form_action" value="unlock">Unlock</button>
-                                        <button type="submit" name="form_action" value="deactivate">Deactivate</button>
-                                    <?php else: ?>
-                                        <button type="submit" name="form_action" value="activate">Activate</button>
-                                    <?php endif; ?>
-                                </form>
-                                <br>
-                                <form method="POST" action="index.php?section=users" style="display:inline;">
-                                    <input type="hidden" name="user_id" value="<?= (int)$u['user_id'] ?>">
-                                    <input type="hidden" name="form_action" value="reset_password">
-                                    <input type="text" name="new_password" placeholder="New temporary password"
-                                           minlength="8" maxlength="72" autocomplete="off" required>
-                                    <button type="submit">Reset Password</button>
-                                </form>
-                            <?php endif; ?>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
-            </table>
-            <p>A locked or inactive account cannot log in. Use Change Password to change your own password.</p>
         <?php endif; ?>
 
     <?php elseif ($section === 'password'): ?>

@@ -4,17 +4,17 @@ requireRole('officer');
 
 // Sections this role can open (section key => link label)
 $sections = [
-    'dashboard'  => 'Dashboard',
-    'members'    => 'Member Directory',
     'activities' => 'Activities',
+    'members'    => 'Member Directory',
     'attendance' => 'Attendance',
     'password'   => 'Change Password'
 ];
 
-// Current section (default: dashboard). Unknown values fall back to dashboard.
-$section = $_GET['section'] ?? 'dashboard';
+// Current section (default: activities, the page officers see after login).
+// Unknown values fall back to activities.
+$section = $_GET['section'] ?? 'activities';
 if(!array_key_exists($section, $sections)){
-    $section = 'dashboard';
+    $section = 'activities';
 }
 
 $error = '';
@@ -43,23 +43,15 @@ if($section === 'password'){
     }
 }
 
-// ---------- Section data ----------
-if($section === 'dashboard'){
-    $total_activities = $pdo->query("SELECT COUNT(*) FROM activities")->fetchColumn();
-    $total_upcoming = $pdo->query("SELECT COUNT(*) FROM activities WHERE activity_status = 'upcoming'")->fetchColumn();
+// ---------- Activities section: data ----------
+if($section === 'activities'){
+    // The officer's own name for the welcome message
+    $member = getMemberById($pdo, $_SESSION['member_id']);
+    $officer_name = $member
+        ? $member['member_first_name'] . ' ' . $member['member_last_name']
+        : $_SESSION['user_username'];
 
-    $upcoming = $pdo->query("
-        SELECT
-            activity_name,
-            activity_location,
-            activity_date,
-            activity_start_time,
-            activity_end_time
-        FROM activities
-        WHERE activity_status = 'upcoming'
-        ORDER BY activity_date ASC, activity_start_time ASC
-        LIMIT 5
-    ")->fetchAll();
+    $activities = getAllActivities($pdo);
 }
 ?>
 <!DOCTYPE html>
@@ -78,34 +70,31 @@ if($section === 'dashboard'){
 
     <hr>
 
-    <?php if ($section === 'dashboard'): ?>
+    <?php if ($section === 'activities'): ?>
 
-        <h2>Officer Dashboard</h2>
-        <p>Welcome, <?= htmlspecialchars($_SESSION['user_username']) ?></p>
+        <h2>Welcome, <?= htmlspecialchars($officer_name) ?>!</h2>
 
-        <ul>
-            <li>Total activities: <?= (int)$total_activities ?></li>
-            <li>Upcoming activities: <?= (int)$total_upcoming ?></li>
-        </ul>
-
-        <h3>Upcoming Activities</h3>
-        <?php if (count($upcoming) === 0): ?>
-            <p>No upcoming activities.</p>
+        <?php if (count($activities) === 0): ?>
+            <p>No activities yet.</p>
         <?php else: ?>
             <table border="1" cellpadding="5">
                 <tr>
                     <th>Activity</th>
+                    <th>Description</th>
                     <th>Location</th>
                     <th>Date</th>
                     <th>Time</th>
+                    <th>Status</th>
                 </tr>
-                <?php foreach ($upcoming as $activity): ?>
+                <?php foreach ($activities as $activity): ?>
                     <tr>
                         <td><?= htmlspecialchars($activity['activity_name']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_description'] ?? '') ?></td>
                         <td><?= htmlspecialchars($activity['activity_location']) ?></td>
                         <td><?= htmlspecialchars($activity['activity_date']) ?></td>
                         <td><?= htmlspecialchars($activity['activity_start_time']) ?>
                             - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_status']) ?></td>
                     </tr>
                 <?php endforeach; ?>
             </table>
