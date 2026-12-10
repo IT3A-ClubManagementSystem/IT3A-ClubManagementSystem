@@ -61,6 +61,30 @@ function getAllMembers($pdo){
     return $stmt->fetchAll();
 }
 
+// Member directory for officers (and admins): basic details only, read-only.
+// Login account details (username, email) are NOT included on purpose.
+function getMemberDirectory($pdo){
+    if(!in_array($_SESSION['user_role'] ?? '', ['admin', 'officer'], true)){
+        return false;
+    }
+
+    $stmt = $pdo->query("
+        SELECT
+            member_id,
+            member_student_id,
+            member_first_name,
+            member_last_name,
+            member_course,
+            member_year_level,
+            member_role,
+            member_status
+        FROM members
+        ORDER BY member_last_name ASC, member_first_name ASC
+    ");
+
+    return $stmt->fetchAll();
+}
+
 // Get one member by ID (false if not found)
 function getMemberById($pdo,$member_id){
     $stmt = $pdo->prepare("

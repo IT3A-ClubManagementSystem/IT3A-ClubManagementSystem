@@ -86,6 +86,11 @@ if($section === 'attendance'){
     }
 }
 
+// ---------- Member Directory section: data ----------
+if($section === 'members'){
+    $directory = getMemberDirectory($pdo);
+}
+
 // ---------- Activities section: data ----------
 if($section === 'activities'){
     // The officer's own name for the welcome message
@@ -286,6 +291,37 @@ if($section === 'activities'){
                 </table>
             <?php endif; ?>
 
+        <?php endif; ?>
+
+    <?php elseif ($section === 'members'): ?>
+
+        <h2>Member Directory</h2>
+
+        <?php if (count($directory) === 0): ?>
+            <p>No members yet.</p>
+        <?php else: ?>
+            <table border="1" cellpadding="5">
+                <tr>
+                    <th>Student ID</th>
+                    <th>First Name</th>
+                    <th>Last Name</th>
+                    <th>Course</th>
+                    <th>Year Level</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                </tr>
+                <?php foreach ($directory as $m): ?>
+                    <tr>
+                        <td><?= htmlspecialchars($m['member_student_id']) ?></td>
+                        <td><?= htmlspecialchars($m['member_first_name']) ?></td>
+                        <td><?= htmlspecialchars($m['member_last_name']) ?></td>
+                        <td><?= htmlspecialchars($m['member_course']) ?></td>
+                        <td><?= htmlspecialchars($m['member_year_level'] ?? '') ?></td>
+                        <td><?= htmlspecialchars($m['member_role']) ?></td>
+                        <td><?= htmlspecialchars($m['member_status']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </table>
         <?php endif; ?>
 
     <?php elseif ($section === 'attendance'): ?>
