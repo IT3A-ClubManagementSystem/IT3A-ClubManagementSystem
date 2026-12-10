@@ -4,17 +4,17 @@ requireRole('officer');
 
 // Sections this role can open (section key => link label)
 $sections = [
-    'dashboard'  => 'Dashboard',
-    'members'    => 'Member Directory',
     'activities' => 'Activities',
+    'members'    => 'Member Directory',
     'attendance' => 'Attendance',
     'password'   => 'Change Password'
 ];
 
-// Current section (default: dashboard). Unknown values fall back to dashboard.
-$section = $_GET['section'] ?? 'dashboard';
+// Current section (default: activities, the page officers see after login).
+// Unknown values fall back to activities.
+$section = $_GET['section'] ?? 'activities';
 if(!array_key_exists($section, $sections)){
-    $section = 'dashboard';
+    $section = 'activities';
 }
 
 $error = '';
@@ -43,23 +43,144 @@ if($section === 'password'){
     }
 }
 
-// ---------- Section data ----------
-if($section === 'dashboard'){
-    $total_activities = $pdo->query("SELECT COUNT(*) FROM activities")->fetchColumn();
-    $total_upcoming = $pdo->query("SELECT COUNT(*) FROM activities WHERE activity_status = 'upcoming'")->fetchColumn();
+// ---------- Attendance section: data ----------
+if($section === 'attendance'){
+    $attendance_activity_id = (int)($_GET['activity_id'] ?? 0);
+    $attendance_activity = false;
 
-    $upcoming = $pdo->query("
-        SELECT
-            activity_name,
-            activity_location,
-            activity_date,
-            activity_start_time,
-            activity_end_time
-        FROM activities
-        WHERE activity_status = 'upcoming'
-        ORDER BY activity_date ASC, activity_start_time ASC
-        LIMIT 5
-    ")->fetchAll();
+    if(($_GET['msg'] ?? '') === 'saved'){
+        $msg = 'Attendance saved.';
+    }
+
+    if($attendance_activity_id > 0){
+        // One activity's attendance sheet
+        $attendance_activity = getActivityById($pdo, $attendance_activity_id);
+
+        if(!$attendance_activity){
+            redirect('app/officer/index.php?section=attendance');
+        }
+
+        if($_SERVER['REQUEST_METHOD'] === 'POST'){
+            $saved = saveActivityAttendance(
+                $pdo,
+                $attendance_activity_id,
+                $_POST['status'] ?? [],
+                $_POST['remarks'] ?? []
+            );
+
+            if($saved === 'invalid'){
+                $error = 'Invalid attendance data. Nothing was saved.';
+            } elseif($saved === false){
+                $error = 'Could not save the attendance.';
+            } else {
+                logActivity($pdo, $_SESSION['user_id'], 'attendance_save', 'Saved attendance for activity ID ' . $attendance_activity_id . ' (' . $saved . ' records)', 'success');
+                redirect('app/officer/index.php?section=attendance&activity_id=' . $attendance_activity_id . '&msg=saved');
+            }
+        }
+
+        $sheet = getActivityAttendanceSheet($pdo, $attendance_activity_id);
+
+    } else {
+        // The list of activities to choose from
+        $activities = getAllActivities($pdo);
+    }
+}
+
+// ---------- Member Directory section: data ----------
+if($section === 'members'){
+    $directory = getMemberDirectory($pdo);
+}
+
+// ---------- Activities section: data ----------
+if($section === 'activities'){
+    // The officer's own name for the welcome message
+    $member = getMemberById($pdo, $_SESSION['member_id']);
+    $officer_name = $member
+        ? $member['member_first_name'] . ' ' . $member['member_last_name']
+        : $_SESSION['user_username'];
+
+    // Messages shown after a successful action (?msg=...)
+    $messages = [
+        'added'   => 'Activity added.',
+        'updated' => 'Activity updated.'
+    ];
+    $msg = $messages[$_GET['msg'] ?? ''] ?? '';
+
+    $action = $_GET['action'] ?? '';        // '', 'add', or 'edit'
+    $edit_id = (int)($_GET['id'] ?? 0);
+
+    // Form values (defaults for a new activity)
+    $form = [
+        'name'        => '',
+        'description' => '',
+        'location'    => '',
+        'date'        => '',
+        'start_time'  => '',
+        'end_time'    => '',
+        'status'      => 'upcoming'
+    ];
+
+    if($_SERVER['REQUEST_METHOD'] === 'POST'){
+        $form_action = $_POST['form_action'] ?? '';
+        $post_id = (int)($_POST['activity_id'] ?? 0);
+
+        // ----- Add or edit -----
+        if($form_action === 'add' || $form_action === 'edit'){
+            $action = $form_action;
+            $edit_id = $post_id;
+
+            $form = [
+                'name'        => trim($_POST['name'] ?? ''),
+                'description' => trim($_POST['description'] ?? ''),
+                'location'    => trim($_POST['location'] ?? ''),
+                'date'        => trim($_POST['date'] ?? ''),
+                'start_time'  => trim($_POST['start_time'] ?? ''),
+                'end_time'    => trim($_POST['end_time'] ?? ''),
+                'status'      => $_POST['status'] ?? ''
+            ];
+
+            $error = validateActivityData($form);
+
+            if($error === ''){
+                if($form_action === 'add'){
+                    $new_id = addActivity($pdo, $form);
+
+                    if($new_id){
+                        logActivity($pdo, $_SESSION['user_id'], 'activity_add', 'Added activity ID ' . $new_id, 'success');
+                        redirect('app/officer/index.php?section=activities&msg=added');
+                    }
+                    $error = 'Could not add the activity.';
+
+                } else {
+                    if(updateActivity($pdo, $edit_id, $form)){
+                        logActivity($pdo, $_SESSION['user_id'], 'activity_update', 'Updated activity ID ' . $edit_id, 'success');
+                        redirect('app/officer/index.php?section=activities&msg=updated');
+                    }
+                    $error = 'Could not update the activity.';
+                }
+            }
+        }
+
+    } elseif($action === 'edit'){
+        // Opening the edit form: load the activity
+        $activity = getActivityById($pdo, $edit_id);
+
+        if(!$activity){
+            redirect('app/officer/index.php?section=activities');
+        }
+
+        $form = [
+            'name'        => $activity['activity_name'],
+            'description' => $activity['activity_description'] ?? '',
+            'location'    => $activity['activity_location'],
+            'date'        => $activity['activity_date'],
+            'start_time'  => substr($activity['activity_start_time'], 0, 5),
+            'end_time'    => substr($activity['activity_end_time'], 0, 5),
+            'status'      => $activity['activity_status']
+        ];
+    }
+
+    $activities = getAllActivities($pdo);
 }
 ?>
 <!DOCTYPE html>
@@ -78,37 +199,225 @@ if($section === 'dashboard'){
 
     <hr>
 
-    <?php if ($section === 'dashboard'): ?>
+    <?php if ($section === 'activities'): ?>
 
-        <h2>Officer Dashboard</h2>
-        <p>Welcome, <?= htmlspecialchars($_SESSION['user_username']) ?></p>
+        <?php if ($action === 'add' || $action === 'edit'): ?>
 
-        <ul>
-            <li>Total activities: <?= (int)$total_activities ?></li>
-            <li>Upcoming activities: <?= (int)$total_upcoming ?></li>
-        </ul>
+            <h2><?= $action === 'add' ? 'Add Activity' : 'Edit Activity' ?></h2>
 
-        <h3>Upcoming Activities</h3>
-        <?php if (count($upcoming) === 0): ?>
-            <p>No upcoming activities.</p>
+            <?php if ($error): ?>
+                <p><strong><?= htmlspecialchars($error) ?></strong></p>
+            <?php endif; ?>
+
+            <form method="POST" action="index.php?section=activities&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="form_action" value="<?= $action ?>">
+                <input type="hidden" name="activity_id" value="<?= (int)$edit_id ?>">
+
+                <label>Activity Name</label>
+                <input type="text" name="name" maxlength="100" required
+                       value="<?= htmlspecialchars($form['name']) ?>">
+                <br>
+                <label>Description</label>
+                <br>
+                <textarea name="description" rows="4" cols="40" maxlength="1000"><?= htmlspecialchars($form['description']) ?></textarea>
+                <br>
+                <label>Location</label>
+                <input type="text" name="location" maxlength="100" required
+                       value="<?= htmlspecialchars($form['location']) ?>">
+                <br>
+                <label>Date</label>
+                <input type="date" name="date" required
+                       value="<?= htmlspecialchars($form['date']) ?>">
+                <br>
+                <label>Start Time</label>
+                <input type="time" name="start_time" required
+                       value="<?= htmlspecialchars($form['start_time']) ?>">
+                <br>
+                <label>End Time</label>
+                <input type="time" name="end_time" required
+                       value="<?= htmlspecialchars($form['end_time']) ?>">
+                <br>
+                <label>Status</label>
+                <select name="status">
+                    <?php foreach (activityStatuses() as $st): ?>
+                        <option value="<?= $st ?>" <?= $form['status'] === $st ? 'selected' : '' ?>><?= ucfirst($st) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <br>
+                <button type="submit"><?= $action === 'add' ? 'Add Activity' : 'Save Changes' ?></button>
+                <a href="index.php?section=activities">Cancel</a>
+            </form>
+
+        <?php else: ?>
+
+            <h2>Welcome, <?= htmlspecialchars($officer_name) ?>!</h2>
+
+            <?php if ($msg): ?>
+                <p><?= htmlspecialchars($msg) ?></p>
+            <?php endif; ?>
+            <?php if ($error): ?>
+                <p><strong><?= htmlspecialchars($error) ?></strong></p>
+            <?php endif; ?>
+
+            <p><a href="index.php?section=activities&action=add">Add Activity</a></p>
+
+            <?php if (count($activities) === 0): ?>
+                <p>No activities yet.</p>
+            <?php else: ?>
+                <table border="1" cellpadding="5">
+                    <tr>
+                        <th>Activity</th>
+                        <th>Description</th>
+                        <th>Location</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                    <?php foreach ($activities as $activity): ?>
+                        <tr>
+                            <td><?= htmlspecialchars($activity['activity_name']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_description'] ?? '') ?></td>
+                            <td><?= htmlspecialchars($activity['activity_location']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_date']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_start_time']) ?>
+                                - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_status']) ?></td>
+                            <td>
+                                <a href="index.php?section=activities&action=edit&id=<?= (int)$activity['activity_id'] ?>">Edit</a>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </table>
+            <?php endif; ?>
+
+        <?php endif; ?>
+
+    <?php elseif ($section === 'members'): ?>
+
+        <h2>Member Directory</h2>
+
+        <?php if (count($directory) === 0): ?>
+            <p>No members yet.</p>
         <?php else: ?>
             <table border="1" cellpadding="5">
                 <tr>
-                    <th>Activity</th>
-                    <th>Location</th>
-                    <th>Date</th>
-                    <th>Time</th>
+                    <th>Student ID</th>
+                    <th>First Name</th>
+                    <th>Last Name</th>
+                    <th>Course</th>
+                    <th>Year Level</th>
+                    <th>Role</th>
+                    <th>Status</th>
                 </tr>
-                <?php foreach ($upcoming as $activity): ?>
+                <?php foreach ($directory as $m): ?>
                     <tr>
-                        <td><?= htmlspecialchars($activity['activity_name']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_location']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_date']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_start_time']) ?>
-                            - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($m['member_student_id']) ?></td>
+                        <td><?= htmlspecialchars($m['member_first_name']) ?></td>
+                        <td><?= htmlspecialchars($m['member_last_name']) ?></td>
+                        <td><?= htmlspecialchars($m['member_course']) ?></td>
+                        <td><?= htmlspecialchars($m['member_year_level'] ?? '') ?></td>
+                        <td><?= htmlspecialchars($m['member_role']) ?></td>
+                        <td><?= htmlspecialchars($m['member_status']) ?></td>
                     </tr>
                 <?php endforeach; ?>
             </table>
+        <?php endif; ?>
+
+    <?php elseif ($section === 'attendance'): ?>
+
+        <h2>Attendance</h2>
+
+        <?php if ($msg): ?>
+            <p><?= htmlspecialchars($msg) ?></p>
+        <?php endif; ?>
+        <?php if ($error): ?>
+            <p><strong><?= htmlspecialchars($error) ?></strong></p>
+        <?php endif; ?>
+
+        <?php if ($attendance_activity): ?>
+
+            <h3><?= htmlspecialchars($attendance_activity['activity_name']) ?></h3>
+            <p>
+                <?= htmlspecialchars($attendance_activity['activity_date']) ?>,
+                <?= htmlspecialchars($attendance_activity['activity_start_time']) ?>
+                - <?= htmlspecialchars($attendance_activity['activity_end_time']) ?>
+                at <?= htmlspecialchars($attendance_activity['activity_location']) ?>
+                (<?= htmlspecialchars($attendance_activity['activity_status']) ?>)
+            </p>
+
+            <?php if (count($sheet) === 0): ?>
+                <p>There are no active members to record.</p>
+            <?php else: ?>
+                <form method="POST" action="index.php?section=attendance&activity_id=<?= (int)$attendance_activity_id ?>">
+                    <table border="1" cellpadding="5">
+                        <tr>
+                            <th>Student ID</th>
+                            <th>Name</th>
+                            <th>Course</th>
+                            <th>Status</th>
+                            <th>Remarks</th>
+                        </tr>
+                        <?php foreach ($sheet as $row): ?>
+                            <tr>
+                                <td><?= htmlspecialchars($row['member_student_id']) ?></td>
+                                <td><?= htmlspecialchars($row['member_last_name'] . ', ' . $row['member_first_name']) ?></td>
+                                <td><?= htmlspecialchars($row['member_course']) ?></td>
+                                <td>
+                                    <select name="status[<?= (int)$row['member_id'] ?>]">
+                                        <?php if ($row['attendance_status'] === null): ?>
+                                            <option value="" selected>Not recorded</option>
+                                        <?php endif; ?>
+                                        <?php foreach (attendanceStatuses() as $st): ?>
+                                            <option value="<?= $st ?>" <?= $row['attendance_status'] === $st ? 'selected' : '' ?>><?= ucfirst($st) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </td>
+                                <td>
+                                    <input type="text" name="remarks[<?= (int)$row['member_id'] ?>]" maxlength="255"
+                                           value="<?= htmlspecialchars($row['attendance_remarks'] ?? '') ?>">
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </table>
+                    <p>Members marked "Not recorded" are skipped. Choose a status to record them.</p>
+                    <button type="submit">Save Attendance</button>
+                    <a href="index.php?section=attendance">Back to activities</a>
+                </form>
+            <?php endif; ?>
+
+        <?php else: ?>
+
+            <p>Choose an activity to record or edit its attendance.</p>
+
+            <?php if (count($activities) === 0): ?>
+                <p>No activities yet.</p>
+            <?php else: ?>
+                <table border="1" cellpadding="5">
+                    <tr>
+                        <th>Activity</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        <th>Records</th>
+                        <th>Actions</th>
+                    </tr>
+                    <?php foreach ($activities as $activity): ?>
+                        <tr>
+                            <td><?= htmlspecialchars($activity['activity_name']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_date']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_start_time']) ?>
+                                - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                            <td><?= htmlspecialchars($activity['activity_status']) ?></td>
+                            <td><?= (int)$activity['attendance_count'] ?></td>
+                            <td>
+                                <a href="index.php?section=attendance&activity_id=<?= (int)$activity['activity_id'] ?>">Record / Edit Attendance</a>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </table>
+            <?php endif; ?>
+
         <?php endif; ?>
 
     <?php elseif ($section === 'password'): ?>

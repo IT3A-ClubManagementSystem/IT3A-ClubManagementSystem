@@ -4,17 +4,16 @@ requireRole('member');
 
 // Sections this role can open (section key => link label)
 $sections = [
-    'dashboard'  => 'Dashboard',
     'activities' => 'Activities',
     'attendance' => 'My Attendance',
-    'profile'    => 'My Profile',
     'password'   => 'Change Password'
 ];
 
-// Current section (default: dashboard). Unknown values fall back to dashboard.
-$section = $_GET['section'] ?? 'dashboard';
+// Current section (default: activities, the page members see after login).
+// Unknown values fall back to activities.
+$section = $_GET['section'] ?? 'activities';
 if(!array_key_exists($section, $sections)){
-    $section = 'dashboard';
+    $section = 'activities';
 }
 
 $error = '';
@@ -43,20 +42,21 @@ if($section === 'password'){
     }
 }
 
-// ---------- Section data ----------
-if($section === 'dashboard'){
-    $upcoming = $pdo->query("
-        SELECT
-            activity_name,
-            activity_location,
-            activity_date,
-            activity_start_time,
-            activity_end_time
-        FROM activities
-        WHERE activity_status = 'upcoming'
-        ORDER BY activity_date ASC, activity_start_time ASC
-        LIMIT 5
-    ")->fetchAll();
+// ---------- My Attendance section: data ----------
+if($section === 'attendance'){
+    // Only the logged-in member's own records (member_id comes from the session)
+    $my_attendance = getMemberAttendance($pdo, $_SESSION['member_id']);
+}
+
+// ---------- Activities section: data ----------
+if($section === 'activities'){
+    // The member's own name for the welcome message
+    $member = getMemberById($pdo, $_SESSION['member_id']);
+    $member_name = $member
+        ? $member['member_first_name'] . ' ' . $member['member_last_name']
+        : $_SESSION['user_username'];
+
+    $activities = getAllActivities($pdo);
 }
 ?>
 <!DOCTYPE html>
@@ -75,14 +75,42 @@ if($section === 'dashboard'){
 
     <hr>
 
-    <?php if ($section === 'dashboard'): ?>
+    <?php if ($section === 'activities'): ?>
 
-        <h2>Member Dashboard</h2>
-        <p>Welcome, <?= htmlspecialchars($_SESSION['user_username']) ?></p>
+        <h2>Welcome, <?= htmlspecialchars($member_name) ?>!</h2>
 
-        <h3>Upcoming Activities</h3>
-        <?php if (count($upcoming) === 0): ?>
-            <p>No upcoming activities.</p>
+        <?php if (count($activities) === 0): ?>
+            <p>No activities yet.</p>
+        <?php else: ?>
+            <table border="1" cellpadding="5">
+                <tr>
+                    <th>Activity</th>
+                    <th>Description</th>
+                    <th>Location</th>
+                    <th>Date</th>
+                    <th>Time</th>
+                    <th>Status</th>
+                </tr>
+                <?php foreach ($activities as $activity): ?>
+                    <tr>
+                        <td><?= htmlspecialchars($activity['activity_name']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_description'] ?? '') ?></td>
+                        <td><?= htmlspecialchars($activity['activity_location']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_date']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_start_time']) ?>
+                            - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($activity['activity_status']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </table>
+        <?php endif; ?>
+
+    <?php elseif ($section === 'attendance'): ?>
+
+        <h2>My Attendance</h2>
+
+        <?php if (count($my_attendance) === 0): ?>
+            <p>You have no attendance records yet.</p>
         <?php else: ?>
             <table border="1" cellpadding="5">
                 <tr>
@@ -90,14 +118,18 @@ if($section === 'dashboard'){
                     <th>Location</th>
                     <th>Date</th>
                     <th>Time</th>
+                    <th>Status</th>
+                    <th>Remarks</th>
                 </tr>
-                <?php foreach ($upcoming as $activity): ?>
+                <?php foreach ($my_attendance as $record): ?>
                     <tr>
-                        <td><?= htmlspecialchars($activity['activity_name']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_location']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_date']) ?></td>
-                        <td><?= htmlspecialchars($activity['activity_start_time']) ?>
-                            - <?= htmlspecialchars($activity['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_name']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_location']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_date']) ?></td>
+                        <td><?= htmlspecialchars($record['activity_start_time']) ?>
+                            - <?= htmlspecialchars($record['activity_end_time']) ?></td>
+                        <td><?= htmlspecialchars($record['attendance_status']) ?></td>
+                        <td><?= htmlspecialchars($record['attendance_remarks'] ?? '') ?></td>
                     </tr>
                 <?php endforeach; ?>
             </table>
