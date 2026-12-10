@@ -36,9 +36,9 @@ function logActivity($pdo,$user_id,$action,$description=null,$status='success'){
     }
 }
 
-function getActivityLogs($pdo,$limit=200){
+function getActivityLogs($pdo,$limit=null){
 
-    $stmt = $pdo->prepare("
+    $sql = "
         SELECT
             l.activity_log_id,
             l.user_id,
@@ -52,11 +52,19 @@ function getActivityLogs($pdo,$limit=200){
         FROM activity_logs l
         LEFT JOIN users u
             ON l.user_id = u.user_id
-        ORDER BY l.activity_log_create_at DESC
-        LIMIT :limit
-    ");
+        ORDER BY l.activity_log_create_at DESC, l.activity_log_id DESC
+    ";
 
-    $stmt->bindValue(':limit', (int)$limit, PDO::PARAM_INT);
+    if($limit !== null){
+        $sql .= " LIMIT :limit";
+    }
+
+    $stmt = $pdo->prepare($sql);
+
+    if($limit !== null){
+        $stmt->bindValue(':limit', (int)$limit, PDO::PARAM_INT);
+    }
+
     $stmt->execute();
 
     return $stmt->fetchAll();

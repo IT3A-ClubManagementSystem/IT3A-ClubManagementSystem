@@ -239,6 +239,14 @@ if($section === 'members'){
     }
 }
 
+// ---------- Activity Logs section: data ----------
+if($section === 'logs'){
+    // Record that the admin viewed the logs, then get all logs (newest first)
+    logActivity($pdo, $_SESSION['user_id'], 'view_activity_logs', 'Viewed the activity logs', 'success');
+
+    $logs = getActivityLogs($pdo);
+}
+
 // ---------- Activities section: data ----------
 if($section === 'activities'){
     // The admin's own name for the welcome message
@@ -608,6 +616,45 @@ if($section === 'activities'){
                 <p>Members with attendance records can only be deactivated, not deleted. A deactivated member cannot log in.</p>
             <?php endif; ?>
 
+        <?php endif; ?>
+
+    <?php elseif ($section === 'logs'): ?>
+
+        <h2>Activity Logs</h2>
+
+        <?php if (count($logs) === 0): ?>
+            <p>No activity logs yet.</p>
+        <?php else: ?>
+            <table border="1" cellpadding="5">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>User ID</th>
+                        <th>Username</th>
+                        <th>Action</th>
+                        <th>Description</th>
+                        <th>Status</th>
+                        <th>IP Address</th>
+                        <th>User Agent</th>
+                        <th>Date &amp; Time</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($logs as $log): ?>
+                        <tr>
+                            <td><?= htmlspecialchars($log['activity_log_id']) ?></td>
+                            <td><?= htmlspecialchars($log['user_id'] ?? '') ?></td>
+                            <td><?= htmlspecialchars($log['user_username'] ?? '(none)') ?></td>
+                            <td><?= htmlspecialchars($log['activity_log_action']) ?></td>
+                            <td><?= htmlspecialchars($log['activity_log_description'] ?? '') ?></td>
+                            <td><?= htmlspecialchars($log['activity_log_status']) ?></td>
+                            <td><?= htmlspecialchars($log['activity_log_ip_address']) ?></td>
+                            <td><?= htmlspecialchars($log['activity_log_user_agent']) ?></td>
+                            <td><?= htmlspecialchars($log['activity_log_create_at']) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
         <?php endif; ?>
 
     <?php elseif ($section === 'password'): ?>
