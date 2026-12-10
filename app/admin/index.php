@@ -247,6 +247,50 @@ if($section === 'activities'){
         ? $member['member_first_name'] . ' ' . $member['member_last_name']
         : $_SESSION['user_username'];
 
+    $action = $_GET['action'] ?? '';      // '' or 'add'
+
+    if(($_GET['msg'] ?? '') === 'added'){
+        $msg = 'Activity added.';
+    }
+
+    // Form values (defaults for a new activity)
+    $form = [
+        'name'        => '',
+        'description' => '',
+        'location'    => '',
+        'date'        => '',
+        'start_time'  => '',
+        'end_time'    => '',
+        'status'      => 'upcoming'
+    ];
+
+    // ----- Add activity -----
+    if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? '') === 'add'){
+        $action = 'add';
+
+        $form = [
+            'name'        => trim($_POST['name'] ?? ''),
+            'description' => trim($_POST['description'] ?? ''),
+            'location'    => trim($_POST['location'] ?? ''),
+            'date'        => trim($_POST['date'] ?? ''),
+            'start_time'  => trim($_POST['start_time'] ?? ''),
+            'end_time'    => trim($_POST['end_time'] ?? ''),
+            'status'      => $_POST['status'] ?? ''
+        ];
+
+        $error = validateActivityData($form);
+
+        if($error === ''){
+            $new_id = addActivity($pdo, $form);
+
+            if($new_id){
+                logActivity($pdo, $_SESSION['user_id'], 'activity_add', 'Added activity ID ' . $new_id, 'success');
+                redirect('app/admin/index.php?section=activities&msg=added');
+            }
+            $error = 'Could not add the activity.';
+        }
+    }
+
     $activities = getAllActivities($pdo);
 }
 ?>
@@ -268,7 +312,61 @@ if($section === 'activities'){
 
     <?php if ($section === 'activities'): ?>
 
+        <?php if ($action === 'add'): ?>
+
+            <h2>Add Activity</h2>
+
+            <?php if ($error): ?>
+                <p><strong><?= htmlspecialchars($error) ?></strong></p>
+            <?php endif; ?>
+
+            <form method="POST" action="index.php?section=activities&action=add">
+                <input type="hidden" name="form_action" value="add">
+
+                <label>Activity Name</label>
+                <input type="text" name="name" maxlength="100" required
+                       value="<?= htmlspecialchars($form['name']) ?>">
+                <br>
+                <label>Description</label>
+                <br>
+                <textarea name="description" rows="4" cols="40" maxlength="1000"><?= htmlspecialchars($form['description']) ?></textarea>
+                <br>
+                <label>Location</label>
+                <input type="text" name="location" maxlength="100" required
+                       value="<?= htmlspecialchars($form['location']) ?>">
+                <br>
+                <label>Date</label>
+                <input type="date" name="date" required
+                       value="<?= htmlspecialchars($form['date']) ?>">
+                <br>
+                <label>Start Time</label>
+                <input type="time" name="start_time" required
+                       value="<?= htmlspecialchars($form['start_time']) ?>">
+                <br>
+                <label>End Time</label>
+                <input type="time" name="end_time" required
+                       value="<?= htmlspecialchars($form['end_time']) ?>">
+                <br>
+                <label>Status</label>
+                <select name="status">
+                    <?php foreach (activityStatuses() as $st): ?>
+                        <option value="<?= $st ?>" <?= $form['status'] === $st ? 'selected' : '' ?>><?= ucfirst($st) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <br>
+                <button type="submit">Add Activity</button>
+                <a href="index.php?section=activities">Cancel</a>
+            </form>
+
+        <?php else: ?>
+
         <h2>Welcome, <?= htmlspecialchars($admin_name) ?>!</h2>
+
+        <?php if ($msg): ?>
+            <p><?= htmlspecialchars($msg) ?></p>
+        <?php endif; ?>
+
+        <p><a href="index.php?section=activities&action=add">Add Activity</a></p>
 
         <?php if (count($activities) === 0): ?>
             <p>No activities yet.</p>
@@ -294,6 +392,8 @@ if($section === 'activities'){
                     </tr>
                 <?php endforeach; ?>
             </table>
+        <?php endif; ?>
+
         <?php endif; ?>
 
     <?php elseif ($section === 'members'): ?>
