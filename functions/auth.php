@@ -47,6 +47,11 @@ function loginUser($pdo,$login,$password){
         return 'member_inactive';
     }
 
+    //Check if user already has an session
+    if(hasActiveUserSession($pdo, $user['user_id'])){
+        return 'active_session';
+    }
+
     // Create a new session id after login (security)
     session_regenerate_id(true);
 

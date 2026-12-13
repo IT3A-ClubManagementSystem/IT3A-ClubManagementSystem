@@ -49,6 +49,11 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
 
             logActivity($pdo, null, 'login', 'Blocked login (membership not active): ' . substr($login,0,100), 'failed');
 
+        } elseif ($result==='active_session'){
+            $error = 'This account is already logged into another device';
+
+            logActivity($pdo, null, 'login', 'Blocked login (account already has an active session): ' . substr($login,0,100), 'failed');
+
         } else {
             $error = 'Invalid Login Credentials';
 
