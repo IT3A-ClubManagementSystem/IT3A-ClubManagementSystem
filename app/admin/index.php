@@ -1,6 +1,10 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
+require_once __DIR__ . '/../../functions/csrf.php';
 requireRole('admin');
+
+// CSRF protection: every POST request must carry a valid token
+requireCsrfToken();
 
 // Sections this role can open (section key => link label)
 $sections = [
@@ -423,6 +427,7 @@ if($section === 'activities'){
             <?php endif; ?>
 
             <form method="POST" action="index.php?section=activities&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                 <input type="hidden" name="form_action" value="<?= $action ?>">
                 <input type="hidden" name="activity_id" value="<?= (int)$edit_id ?>">
 
@@ -500,6 +505,7 @@ if($section === 'activities'){
                                 <a href="index.php?section=activities&action=edit&id=<?= (int)$activity['activity_id'] ?>">Edit</a>
                                 <?php if ((int)$activity['attendance_count'] === 0): ?>
                                     <form method="POST" action="index.php?section=activities" style="display:inline;">
+                                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                                         <input type="hidden" name="activity_id" value="<?= (int)$activity['activity_id'] ?>">
                                         <button type="submit" name="form_action" value="delete"
                                                 onclick="return confirm('Delete this activity? This cannot be undone.');">Delete</button>
@@ -530,6 +536,7 @@ if($section === 'activities'){
             <h3><?= $action === 'add' ? 'Add Member' : 'Edit Member' ?></h3>
 
             <form method="POST" action="index.php?section=members&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                 <input type="hidden" name="form_action" value="<?= $action ?>">
                 <input type="hidden" name="member_id" value="<?= (int)$edit_id ?>">
 
@@ -639,6 +646,7 @@ if($section === 'activities'){
 
                                 <?php if (!$is_self): ?>
                                     <form method="POST" action="index.php?section=members" style="display:inline;">
+                                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                                         <input type="hidden" name="member_id" value="<?= (int)$m['member_id'] ?>">
                                         <?php if ($m['member_status'] === 'active'): ?>
                                             <button type="submit" name="form_action" value="deactivate">Deactivate</button>
@@ -726,6 +734,7 @@ if($section === 'activities'){
                 <p>There are no active members to record.</p>
             <?php else: ?>
                 <form method="POST" action="index.php?section=attendance&activity_id=<?= (int)$attendance_activity_id ?>">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                     <table border="1" cellpadding="5">
                         <tr>
                             <th>Student ID</th>
@@ -808,6 +817,7 @@ if($section === 'activities'){
         <?php endif; ?>
 
         <form method="POST" action="index.php?section=password">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
             <label>Current Password</label>
             <input type="password" name="current_password" required>
             <br>

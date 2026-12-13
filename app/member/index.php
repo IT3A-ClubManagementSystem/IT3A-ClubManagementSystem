@@ -1,6 +1,10 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
+require_once __DIR__ . '/../../functions/csrf.php';
 requireRole('member');
+
+// CSRF protection: every POST request must carry a valid token
+requireCsrfToken();
 
 // Sections this role can open (section key => link label)
 $sections = [
@@ -147,6 +151,7 @@ if($section === 'activities'){
         <?php endif; ?>
 
         <form method="POST" action="index.php?section=password">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
             <label>Current Password</label>
             <input type="password" name="current_password" required>
             <br>

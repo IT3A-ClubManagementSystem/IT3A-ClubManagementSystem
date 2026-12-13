@@ -1,6 +1,10 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
+require_once __DIR__ . '/../../functions/csrf.php';
 requireRole('officer');
+
+// CSRF protection: every POST request must carry a valid token
+requireCsrfToken();
 
 // Sections this role can open (section key => link label)
 $sections = [
@@ -210,6 +214,7 @@ if($section === 'activities'){
             <?php endif; ?>
 
             <form method="POST" action="index.php?section=activities&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                 <input type="hidden" name="form_action" value="<?= $action ?>">
                 <input type="hidden" name="activity_id" value="<?= (int)$edit_id ?>">
 
@@ -350,6 +355,7 @@ if($section === 'activities'){
                 <p>There are no active members to record.</p>
             <?php else: ?>
                 <form method="POST" action="index.php?section=attendance&activity_id=<?= (int)$attendance_activity_id ?>">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                     <table border="1" cellpadding="5">
                         <tr>
                             <th>Student ID</th>
@@ -432,6 +438,7 @@ if($section === 'activities'){
         <?php endif; ?>
 
         <form method="POST" action="index.php?section=password">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
             <label>Current Password</label>
             <input type="password" name="current_password" required>
             <br>

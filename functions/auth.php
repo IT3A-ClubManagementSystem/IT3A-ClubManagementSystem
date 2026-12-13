@@ -50,6 +50,9 @@ function loginUser($pdo,$login,$password){
     // Create a new session id after login (security)
     session_regenerate_id(true);
 
+    // Start with a fresh CSRF token after login
+    unset($_SESSION['csrf_token']);
+
     //SESSION VARIABLE
     $_SESSION['user_id']=$user['user_id'];
     $_SESSION['member_id']=$user['member_id'];
