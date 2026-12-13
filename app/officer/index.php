@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
 require_once __DIR__ . '/../../functions/csrf.php';
+require_once __DIR__ . '/../../functions/csv.php';
 requireRole('officer');
 
 // CSRF protection: every POST request must carry a valid token
@@ -23,6 +24,40 @@ if(!array_key_exists($section, $sections)){
 
 $error = '';
 $msg = '';
+
+// ---------- CSV exports (?export=csv): runs before any HTML is sent ----------
+if(($_GET['export'] ?? '') === 'csv' && $_SERVER['REQUEST_METHOD'] === 'GET'){
+    if($section === 'members'){
+        $rows = [];
+        foreach(getMemberDirectory($pdo) as $m){
+            $rows[] = [$m['member_student_id'], $m['member_first_name'], $m['member_last_name'], $m['member_course'], $m['member_year_level'], $m['member_role'], $m['member_status']];
+        }
+        logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported member directory', 'success');
+        exportCsv('member_directory', ['Student ID', 'First Name', 'Last Name', 'Course', 'Year Level', 'Role', 'Status'], $rows);
+    }
+
+    if($section === 'activities'){
+        $rows = [];
+        foreach(getAllActivities($pdo) as $a){
+            $rows[] = [$a['activity_name'], $a['activity_description'], $a['activity_location'], $a['activity_date'], $a['activity_start_time'], $a['activity_end_time'], $a['activity_status']];
+        }
+        logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported activities', 'success');
+        exportCsv('activities', ['Activity', 'Description', 'Location', 'Date', 'Start Time', 'End Time', 'Status'], $rows);
+    }
+
+    if($section === 'attendance' && (int)($_GET['activity_id'] ?? 0) > 0){
+        $export_id = (int)$_GET['activity_id'];
+
+        if(getActivityById($pdo, $export_id)){
+            $rows = [];
+            foreach(getActivityAttendanceSheet($pdo, $export_id) as $r){
+                $rows[] = [$r['member_student_id'], $r['member_last_name'], $r['member_first_name'], $r['member_course'], $r['attendance_status'] ?? 'Not recorded', $r['attendance_remarks']];
+            }
+            logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported attendance for activity ID ' . $export_id, 'success');
+            exportCsv('attendance_activity' . $export_id, ['Student ID', 'Last Name', 'First Name', 'Course', 'Status', 'Remarks'], $rows);
+        }
+    }
+}
 
 // ---------- Change Password section: request ----------
 if($section === 'password'){
@@ -264,7 +299,8 @@ if($section === 'activities'){
                 <p><strong><?= htmlspecialchars($error) ?></strong></p>
             <?php endif; ?>
 
-            <p><a href="index.php?section=activities&action=add">Add Activity</a></p>
+            <p><a href="index.php?section=activities&action=add">Add Activity</a>
+                | <a href="index.php?section=activities&export=csv">Export CSV</a></p>
 
             <?php if (count($activities) === 0): ?>
                 <p>No activities yet.</p>
@@ -301,6 +337,8 @@ if($section === 'activities'){
     <?php elseif ($section === 'members'): ?>
 
         <h2>Member Directory</h2>
+
+        <p><a href="index.php?section=members&export=csv">Export CSV</a></p>
 
         <?php if (count($directory) === 0): ?>
             <p>No members yet.</p>
@@ -389,6 +427,7 @@ if($section === 'activities'){
                     <p>Members marked "Not recorded" are skipped. Choose a status to record them.</p>
                     <button type="submit">Save Attendance</button>
                     <a href="index.php?section=attendance">Back to activities</a>
+                    | <a href="index.php?section=attendance&activity_id=<?= (int)$attendance_activity_id ?>&export=csv">Export CSV</a>
                 </form>
             <?php endif; ?>
 
