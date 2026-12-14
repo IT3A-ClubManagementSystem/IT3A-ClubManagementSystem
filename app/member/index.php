@@ -1,6 +1,11 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
+require_once __DIR__ . '/../../functions/csrf.php';
+require_once __DIR__ . '/../../functions/csv.php';
 requireRole('member');
+
+// CSRF protection: every POST request must carry a valid token
+requireCsrfToken();
 
 // Sections this role can open (section key => link label)
 $sections = [
@@ -18,6 +23,19 @@ if(!array_key_exists($section, $sections)){
 
 $error = '';
 $msg = '';
+
+// ---------- CSV exports (?export=csv): runs before any HTML is sent ----------
+if(($_GET['export'] ?? '') === 'csv' && $_SERVER['REQUEST_METHOD'] === 'GET'){
+    if($section === 'attendance'){
+        // Only the logged-in member's own records (member_id comes from the session)
+        $rows = [];
+        foreach(getMemberAttendance($pdo, $_SESSION['member_id']) as $r){
+            $rows[] = [$r['activity_name'], $r['activity_location'], $r['activity_date'], $r['activity_start_time'], $r['activity_end_time'], $r['attendance_status'], $r['attendance_remarks']];
+        }
+        logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported own attendance', 'success');
+        exportCsv('my_attendance', ['Activity', 'Location', 'Date', 'Start Time', 'End Time', 'Status', 'Remarks'], $rows);
+    }
+}
 
 // ---------- Change Password section: request ----------
 if($section === 'password'){
@@ -109,6 +127,8 @@ if($section === 'activities'){
 
         <h2>My Attendance</h2>
 
+        <p><a href="index.php?section=attendance&export=csv">Export CSV</a></p>
+
         <?php if (count($my_attendance) === 0): ?>
             <p>You have no attendance records yet.</p>
         <?php else: ?>
@@ -147,6 +167,7 @@ if($section === 'activities'){
         <?php endif; ?>
 
         <form method="POST" action="index.php?section=password">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
             <label>Current Password</label>
             <input type="password" name="current_password" required>
             <br>

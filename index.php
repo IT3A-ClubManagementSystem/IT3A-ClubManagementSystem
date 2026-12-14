@@ -1,9 +1,6 @@
 <?php
-// index.php (project root)
-// Entry point and login page.
-// Logged-in users are sent to their role dashboard.
-// Everyone else sees the login form.
 require_once __DIR__ . '/config/config.php';
+require_once __DIR__ . '/functions/csrf.php';
 
 // Already logged in -> go to the dashboard that matches the role
 if(isset($_SESSION['user_id'])){
@@ -20,6 +17,7 @@ if(isset($_SESSION['user_id'])){
 $error = '';
 
 if($_SERVER['REQUEST_METHOD'] === 'POST'){
+    requireCsrfToken();
     $login = trim($_POST['login'] ?? '');
     $password = $_POST['password'] ?? '';
 
@@ -51,6 +49,11 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
 
             logActivity($pdo, null, 'login', 'Blocked login (membership not active): ' . substr($login,0,100), 'failed');
 
+        } elseif ($result==='active_session'){
+            $error = 'This account is already logged into another device';
+
+            logActivity($pdo, null, 'login', 'Blocked login (account already has an active session): ' . substr($login,0,100), 'failed');
+
         } else {
             $error = 'Invalid Login Credentials';
 
@@ -74,6 +77,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     <h1>Club Management System</h1>
     <h2>User Login</h2>
     <form method="POST">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
         <label> Username or email </label>
         <input type="text"
                 name="login"

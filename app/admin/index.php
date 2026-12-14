@@ -1,6 +1,11 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
+require_once __DIR__ . '/../../functions/csrf.php';
+require_once __DIR__ . '/../../functions/csv.php';
 requireRole('admin');
+
+// CSRF protection: every POST request must carry a valid token
+requireCsrfToken();
 
 // Sections this role can open (section key => link label)
 $sections = [
@@ -20,6 +25,49 @@ if(!array_key_exists($section, $sections)){
 
 $error = '';
 $msg = '';
+
+// ---------- CSV exports (?export=csv): runs before any HTML is sent ----------
+if(($_GET['export'] ?? '') === 'csv' && $_SERVER['REQUEST_METHOD'] === 'GET'){
+    if($section === 'members'){
+        $rows = [];
+        foreach(getAllMembers($pdo) as $m){
+            $rows[] = [$m['member_id'], $m['member_student_id'], $m['member_first_name'], $m['member_last_name'], $m['member_course'], $m['member_year_level'], $m['member_role'], $m['member_status'], $m['user_username']];
+        }
+        logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported members', 'success');
+        exportCsv('members', ['ID', 'Student ID', 'First Name', 'Last Name', 'Course', 'Year Level', 'Role', 'Status', 'Username'], $rows);
+    }
+
+    if($section === 'activities'){
+        $rows = [];
+        foreach(getAllActivities($pdo) as $a){
+            $rows[] = [$a['activity_name'], $a['activity_description'], $a['activity_location'], $a['activity_date'], $a['activity_start_time'], $a['activity_end_time'], $a['activity_status']];
+        }
+        logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported activities', 'success');
+        exportCsv('activities', ['Activity', 'Description', 'Location', 'Date', 'Start Time', 'End Time', 'Status'], $rows);
+    }
+
+    if($section === 'attendance' && (int)($_GET['activity_id'] ?? 0) > 0){
+        $export_id = (int)$_GET['activity_id'];
+
+        if(getActivityById($pdo, $export_id)){
+            $rows = [];
+            foreach(getActivityAttendanceSheet($pdo, $export_id) as $r){
+                $rows[] = [$r['member_student_id'], $r['member_last_name'], $r['member_first_name'], $r['member_course'], $r['attendance_status'] ?? 'Not recorded', $r['attendance_remarks']];
+            }
+            logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported attendance for activity ID ' . $export_id, 'success');
+            exportCsv('attendance_activity' . $export_id, ['Student ID', 'Last Name', 'First Name', 'Course', 'Status', 'Remarks'], $rows);
+        }
+    }
+
+    if($section === 'logs'){
+        $rows = [];
+        foreach(getActivityLogs($pdo) as $l){
+            $rows[] = [$l['activity_log_id'], $l['user_id'], $l['user_username'], $l['activity_log_action'], $l['activity_log_description'], $l['activity_log_status'], $l['activity_log_ip_address'], $l['activity_log_user_agent'], $l['activity_log_create_at']];
+        }
+        logActivity($pdo, $_SESSION['user_id'], 'export_csv', 'Exported activity logs', 'success');
+        exportCsv('activity_logs', ['ID', 'User ID', 'Username', 'Action', 'Description', 'Status', 'IP Address', 'User Agent', 'Date & Time'], $rows);
+    }
+}
 
 // ---------- Change Password section: request ----------
 if($section === 'password'){
@@ -423,6 +471,7 @@ if($section === 'activities'){
             <?php endif; ?>
 
             <form method="POST" action="index.php?section=activities&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                 <input type="hidden" name="form_action" value="<?= $action ?>">
                 <input type="hidden" name="activity_id" value="<?= (int)$edit_id ?>">
 
@@ -472,7 +521,8 @@ if($section === 'activities'){
                 <p><strong><?= htmlspecialchars($error) ?></strong></p>
             <?php endif; ?>
 
-            <p><a href="index.php?section=activities&action=add">Add Activity</a></p>
+            <p><a href="index.php?section=activities&action=add">Add Activity</a>
+                | <a href="index.php?section=activities&export=csv">Export CSV</a></p>
 
             <?php if (count($activities) === 0): ?>
                 <p>No activities yet.</p>
@@ -500,6 +550,7 @@ if($section === 'activities'){
                                 <a href="index.php?section=activities&action=edit&id=<?= (int)$activity['activity_id'] ?>">Edit</a>
                                 <?php if ((int)$activity['attendance_count'] === 0): ?>
                                     <form method="POST" action="index.php?section=activities" style="display:inline;">
+                                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                                         <input type="hidden" name="activity_id" value="<?= (int)$activity['activity_id'] ?>">
                                         <button type="submit" name="form_action" value="delete"
                                                 onclick="return confirm('Delete this activity? This cannot be undone.');">Delete</button>
@@ -530,6 +581,7 @@ if($section === 'activities'){
             <h3><?= $action === 'add' ? 'Add Member' : 'Edit Member' ?></h3>
 
             <form method="POST" action="index.php?section=members&action=<?= $action ?>&id=<?= (int)$edit_id ?>">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                 <input type="hidden" name="form_action" value="<?= $action ?>">
                 <input type="hidden" name="member_id" value="<?= (int)$edit_id ?>">
 
@@ -601,7 +653,8 @@ if($section === 'activities'){
 
         <?php else: ?>
 
-            <p><a href="index.php?section=members&action=add">Add Member</a></p>
+            <p><a href="index.php?section=members&action=add">Add Member</a>
+                | <a href="index.php?section=members&export=csv">Export CSV</a></p>
 
             <?php if (count($members) === 0): ?>
                 <p>No members yet.</p>
@@ -639,6 +692,7 @@ if($section === 'activities'){
 
                                 <?php if (!$is_self): ?>
                                     <form method="POST" action="index.php?section=members" style="display:inline;">
+                                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                                         <input type="hidden" name="member_id" value="<?= (int)$m['member_id'] ?>">
                                         <?php if ($m['member_status'] === 'active'): ?>
                                             <button type="submit" name="form_action" value="deactivate">Deactivate</button>
@@ -664,6 +718,8 @@ if($section === 'activities'){
     <?php elseif ($section === 'logs'): ?>
 
         <h2>Activity Logs</h2>
+
+        <p><a href="index.php?section=logs&export=csv">Export CSV</a></p>
 
         <?php if (count($logs) === 0): ?>
             <p>No activity logs yet.</p>
@@ -726,6 +782,7 @@ if($section === 'activities'){
                 <p>There are no active members to record.</p>
             <?php else: ?>
                 <form method="POST" action="index.php?section=attendance&activity_id=<?= (int)$attendance_activity_id ?>">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
                     <table border="1" cellpadding="5">
                         <tr>
                             <th>Student ID</th>
@@ -759,6 +816,7 @@ if($section === 'activities'){
                     <p>Members marked "Not recorded" are skipped. Choose a status to record them.</p>
                     <button type="submit">Save Attendance</button>
                     <a href="index.php?section=attendance">Back to activities</a>
+                    | <a href="index.php?section=attendance&activity_id=<?= (int)$attendance_activity_id ?>&export=csv">Export CSV</a>
                 </form>
             <?php endif; ?>
 
@@ -808,6 +866,7 @@ if($section === 'activities'){
         <?php endif; ?>
 
         <form method="POST" action="index.php?section=password">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(generateCsrfToken()) ?>">
             <label>Current Password</label>
             <input type="password" name="current_password" required>
             <br>
